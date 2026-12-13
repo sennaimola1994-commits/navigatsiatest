@@ -56,10 +56,9 @@ class MainActivity : Activity() {
         root.addView(
             mapView,
             LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                0,
-                1f
-            ).apply {
+    LinearLayout.LayoutParams.MATCH_PARENT,
+    600
+).apply {
                 setMargins(0, 24, 0, 20)
             }
         )
