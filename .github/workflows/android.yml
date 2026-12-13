@@ -32,3 +32,5 @@ jobs:
         with:
           name: TRUCK-NAVI-PL-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+- name: ChatGPT Buttler
+  uses: SureStacks/chatgpt-butler@v1.0.1
