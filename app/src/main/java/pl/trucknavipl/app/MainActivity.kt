@@ -9,14 +9,22 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 
+import org.maplibre.android.MapLibre
+import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.maps.MapView
+
 class MainActivity : Activity() {
 
     private val backgroundColor = Color.rgb(18, 23, 30)
-    private val panelColor = Color.rgb(30, 38, 48)
     private val accentColor = Color.rgb(45, 150, 220)
+
+    private lateinit var mapView: MapView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        MapLibre.getInstance(this)
 
         window.statusBarColor = backgroundColor
         window.navigationBarColor = backgroundColor
@@ -41,24 +49,14 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
         }
 
-        val mapPanel = TextView(this).apply {
-            text = "КАРТА ПОЛЬШИ\n\nЗдесь будет отображаться карта и маршрут"
-            textSize = 18f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            setBackgroundColor(panelColor)
-        }
-
-        val routeButton = createButton("ПОСТРОИТЬ МАРШРУТ")
-        val baseButton = createButton("МОЯ БАЗА")
-        val vehicleButton = createButton("ПРОФИЛЬ ГРУЗОВИКА")
-        val settingsButton = createButton("НАСТРОЙКИ")
+        mapView = MapView(this)
+        mapView.onCreate(savedInstanceState)
 
         root.addView(title)
         root.addView(subtitle)
 
         root.addView(
-            mapPanel,
+            mapView,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 0,
@@ -68,12 +66,23 @@ class MainActivity : Activity() {
             }
         )
 
-        root.addView(routeButton)
-        root.addView(baseButton)
-        root.addView(vehicleButton)
-        root.addView(settingsButton)
+        root.addView(createButton("ПОСТРОИТЬ МАРШРУТ"))
+        root.addView(createButton("МОЯ БАЗА"))
+        root.addView(createButton("ПРОФИЛЬ ГРУЗОВИКА"))
+        root.addView(createButton("НАСТРОЙКИ"))
 
         setContentView(root)
+
+        mapView.getMapAsync { map ->
+            map.setStyle(
+                "https://tiles.openfreemap.org/styles/liberty"
+            )
+
+            map.cameraPosition = CameraPosition.Builder()
+                .target(LatLng(51.9194, 19.1451))
+                .zoom(5.5)
+                .build()
+        }
     }
 
     private fun createButton(label: String): Button {
@@ -90,5 +99,40 @@ class MainActivity : Activity() {
                 setMargins(0, 5, 0, 5)
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        mapView.onStart()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        mapView.onResume()
+    }
+
+    override fun onPause() {
+        mapView.onPause()
+        super.onPause()
+    }
+
+    override fun onStop() {
+        mapView.onStop()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        mapView.onDestroy()
+        super.onDestroy()
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        mapView.onLowMemory()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        mapView.onSaveInstanceState(outState)
     }
 }
