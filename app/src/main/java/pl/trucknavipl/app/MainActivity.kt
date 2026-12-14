@@ -1,6 +1,8 @@
 package pl.trucknavipl.app
 
 import android.Manifest
+import android.animation.ValueAnimator
+import android.view.animation.LinearInterpolator
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
@@ -23,6 +25,7 @@ import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -30,9 +33,6 @@ import android.widget.TextView
 import android.widget.Toast
 
 import org.maplibre.android.MapLibre
-import org.maplibre.android.annotations.Marker
-import org.maplibre.android.annotations.MarkerOptions
-import org.maplibre.android.annotations.IconFactory
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapView
@@ -48,7 +48,7 @@ class MainActivity : Activity() {
     private lateinit var mapView: MapView
     private lateinit var locationManager: LocationManager
     private var truckMap: org.maplibre.android.maps.MapLibreMap? = null
-    private var myLocationMarker: Marker? = null
+    private var locationArrowView: ImageView? = null
     private var lastKnownLocation: Location? = null
     private var locationInfo: TextView? = null
     private var locationUpdatesStarted = false
@@ -56,6 +56,13 @@ class MainActivity : Activity() {
     private var smoothedLocation: Location? = null
     private var lastHeading = 0f
     private var lastCameraUpdateMs = 0L
+    private var markerAnimator: ValueAnimator? = null
+    private var latestNavigationFix: Location? = null
+    private var navigationDisplayLatitude = 0.0
+    private var navigationDisplayLongitude = 0.0
+    private var navigationDisplayBearing = 0f
+    private var lastNavigationFrameMs = 0L
+    private var lastGpsReceivedElapsedMs = 0L
     private val locationPermissionRequest = 4102
 
     private val gpsListener = object : LocationListener {
@@ -78,12 +85,26 @@ class MainActivity : Activity() {
 
         mapView = MapView(this)
         mapView.onCreate(savedInstanceState)
+
+        // A fixed screen-space navigation puck: it never gets removed/re-added by
+        // map annotations, so it cannot blink while the map follows the vehicle.
+        locationArrowView = ImageView(this).apply {
+            setImageBitmap(createLocationArrow())
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            visibility = View.INVISIBLE
+            elevation = dp(6).toFloat()
+        }
         root.addView(
             mapView,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
+        )
+
+        root.addView(
+            locationArrowView,
+            FrameLayout.LayoutParams(dp(64), dp(64), Gravity.CENTER)
         )
 
         // Верхняя панель: название, указатели полос и скорость.
@@ -335,64 +356,62 @@ class MainActivity : Activity() {
     private fun showMyLocation(rawLocation: Location) {
         val map = truckMap ?: return
 
-        // Never hide the vehicle marker because of an accuracy threshold or a stale cached
-        // coordinate. A fresh fix far from the cached fix resets the filter immediately.
+        // Filter GPS noise lightly. The render loop below, not the GPS callback,
+        // is responsible for moving the camera on every display frame.
         val previous = smoothedLocation
         val filtered = Location(rawLocation)
         if (previous != null) {
             val distance = previous.distanceTo(rawLocation)
             val elapsedMs = (rawLocation.time - previous.time).coerceAtLeast(0L)
-            val isDiscontinuousFix = distance > 250f && elapsedMs < 10_000L
-            if (!isDiscontinuousFix) {
+            val jump = distance > 250f && elapsedMs < 10_000L
+            if (!jump) {
                 val accuracy = if (rawLocation.hasAccuracy()) rawLocation.accuracy else 25f
                 val alpha = when {
                     accuracy <= 8f -> 0.78f
                     accuracy <= 20f -> 0.68f
-                    else -> 0.55f
+                    else -> 0.56f
                 }
                 filtered.latitude = previous.latitude + (rawLocation.latitude - previous.latitude) * alpha
                 filtered.longitude = previous.longitude + (rawLocation.longitude - previous.longitude) * alpha
             }
         }
+
+        var targetHeading = lastHeading
+        if (filtered.hasBearing() && filtered.hasSpeed() && filtered.speed >= 1.2f) {
+            targetHeading = filtered.bearing
+        } else if (previous != null && previous.distanceTo(filtered) >= 2.5f) {
+            targetHeading = previous.bearingTo(filtered)
+        }
+        targetHeading = (targetHeading + 360f) % 360f
+
         smoothedLocation = filtered
+        latestNavigationFix = Location(filtered)
         lastKnownLocation = filtered
+        lastGpsReceivedElapsedMs = SystemClock.elapsedRealtime()
+        locationArrowView?.visibility = View.VISIBLE
+        locationArrowView?.rotation = 0f
 
-        val point = LatLng(filtered.latitude, filtered.longitude)
-        val hasReliableCourse = filtered.hasBearing() &&
-            (!filtered.hasSpeed() || filtered.speed >= 1.8f)
-        if (hasReliableCourse) {
-            val target = filtered.bearing
-            val delta = ((target - lastHeading + 540f) % 360f) - 180f
-            lastHeading = (lastHeading + delta * 0.72f + 360f) % 360f
-        }
-        val icon = IconFactory.getInstance(this).fromBitmap(createLocationArrow(lastHeading))
-
-        if (myLocationMarker == null) {
-            myLocationMarker = map.addMarker(MarkerOptions().position(point).icon(icon))
-        } else {
-            myLocationMarker?.position = point
-            myLocationMarker?.icon = icon
-        }
-
-        // Always move the camera to the first real fix, then keep following subsequent fixes.
-        val now = SystemClock.elapsedRealtime()
-        if (lastCameraUpdateMs == 0L || now - lastCameraUpdateMs >= 800L) {
-            val camera = CameraPosition.Builder()
-                .target(point)
-                .zoom(17.0)
-                .bearing(lastHeading.toDouble())
-                .tilt(35.0)
-                .build()
-            if (lastCameraUpdateMs == 0L) {
-                map.moveCamera(org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(camera))
-            } else {
-                map.animateCamera(
-                    org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(camera),
-                    650
+        val target = LatLng(filtered.latitude, filtered.longitude)
+        if (lastCameraUpdateMs == 0L || map.cameraPosition.target == null) {
+            navigationDisplayLatitude = target.latitude
+            navigationDisplayLongitude = target.longitude
+            navigationDisplayBearing = targetHeading
+            map.moveCamera(
+                org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(
+                    CameraPosition.Builder()
+                        .target(target)
+                        .zoom(17.0)
+                        .bearing(targetHeading.toDouble())
+                        .tilt(45.0)
+                        .build()
                 )
-            }
-            lastCameraUpdateMs = now
+            )
+            lastNavigationFrameMs = SystemClock.elapsedRealtime()
         }
+
+        lastHeading = targetHeading
+        lastCameraUpdateMs = SystemClock.elapsedRealtime()
+        startNavigationFrameLoop()
 
         val accuracy = if (filtered.hasAccuracy()) "±${filtered.accuracy.toInt()} м" else "GPS"
         val coordinates = String.format(Locale.US, "%.5f, %.5f", filtered.latitude, filtered.longitude)
@@ -401,13 +420,69 @@ class MainActivity : Activity() {
             "Ваше местоположение: $coordinates. Точность: $accuracy"
     }
 
-    private fun createLocationArrow(bearing: Float): Bitmap {
+    private fun startNavigationFrameLoop() {
+        if (markerAnimator?.isStarted == true) return
+
+        markerAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 16L
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.RESTART
+            addUpdateListener {
+                val map = truckMap ?: return@addUpdateListener
+                val fix = latestNavigationFix ?: return@addUpdateListener
+                val now = SystemClock.elapsedRealtime()
+                val dt = ((now - lastNavigationFrameMs).coerceIn(1L, 50L)).toFloat() / 1000f
+                lastNavigationFrameMs = now
+
+                // Predict only a short distance between GPS fixes. This prevents
+                // the camera from stopping for a visible beat between 1 Hz updates.
+                val fixAge = ((now - lastGpsReceivedElapsedMs).coerceAtLeast(0L) / 1000f)
+                    .coerceAtMost(0.9f)
+                val speed = if (fix.hasSpeed()) fix.speed.coerceIn(0f, 45f) else 0f
+                val bearing = if (fix.hasBearing() && speed >= 1.2f) fix.bearing else navigationDisplayBearing
+                val travelMeters = speed * fixAge
+                val bearingRadians = Math.toRadians(bearing.toDouble())
+                val latitudeRadians = Math.toRadians(fix.latitude)
+                val predictedLatitude = fix.latitude +
+                    (travelMeters * kotlin.math.cos(bearingRadians) / 111_111.0)
+                val longitudeScale = (111_111.0 * kotlin.math.cos(latitudeRadians))
+                    .coerceAtLeast(1.0)
+                val predictedLongitude = fix.longitude +
+                    (travelMeters * kotlin.math.sin(bearingRadians) / longitudeScale)
+
+                // Time-based exponential smoothing is independent of GPS callback rate.
+                val positionAlpha = (1.0 - kotlin.math.exp(-dt / 0.22f)).toFloat()
+                navigationDisplayLatitude +=
+                    (predictedLatitude - navigationDisplayLatitude) * positionAlpha
+                navigationDisplayLongitude +=
+                    (predictedLongitude - navigationDisplayLongitude) * positionAlpha
+
+                val headingDelta = ((bearing - navigationDisplayBearing + 540f) % 360f) - 180f
+                val headingAlpha = (1.0 - kotlin.math.exp(-dt / 0.28f)).toFloat()
+                navigationDisplayBearing =
+                    (navigationDisplayBearing + headingDelta * headingAlpha + 360f) % 360f
+
+                val camera = map.cameraPosition
+                map.moveCamera(
+                    org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(
+                        CameraPosition.Builder()
+                            .target(LatLng(navigationDisplayLatitude, navigationDisplayLongitude))
+                            .zoom(camera.zoom)
+                            .bearing(navigationDisplayBearing.toDouble())
+                            .tilt(45.0)
+                            .build()
+                    )
+                )
+            }
+            start()
+        }
+    }
+
+    private fun createLocationArrow(): Bitmap {
         val size = dp(64)
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         // Прозрачный фон без круговой подложки и теней, создававших чёрное пятно.
-        canvas.save()
-        canvas.rotate(bearing, size / 2f, size / 2f)
         val face = Path().apply {
             moveTo(size * 0.50f, size * 0.08f)
             lineTo(size * 0.86f, size * 0.88f)
@@ -436,7 +511,6 @@ class MainActivity : Activity() {
             strokeWidth = dp(2).toFloat()
             strokeJoin = Paint.Join.ROUND
         })
-        canvas.restore()
         return bitmap
     }
 
