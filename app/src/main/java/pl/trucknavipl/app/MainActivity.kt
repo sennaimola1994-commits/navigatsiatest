@@ -334,9 +334,20 @@ class MainActivity : Activity() {
         try {
             // Use every available provider. Some devices report GPS as enabled but do not
             // deliver fixes immediately; the network provider can supply the first position.
+            // Try all location sources supported by Android, including PASSIVE.
+            // This prevents a blank map when one device has no active network provider.
             val providers = locationManager.getProviders(true)
-                .filter { it == LocationManager.GPS_PROVIDER || it == LocationManager.NETWORK_PROVIDER }
+                .filter {
+                    it == LocationManager.GPS_PROVIDER ||
+                    it == LocationManager.NETWORK_PROVIDER ||
+                    it == LocationManager.PASSIVE_PROVIDER
+                }
                 .distinct()
+
+            if (providers.isEmpty()) {
+                locationInfo?.text = "GPS  •  ВКЛЮЧИ ГЕОЛОКАЦИЮ"
+                return
+            }
 
             val lastFix = providers.mapNotNull { provider ->
                 try { locationManager.getLastKnownLocation(provider) } catch (_: SecurityException) { null }
@@ -346,7 +357,7 @@ class MainActivity : Activity() {
             providers.forEach { provider ->
                 try {
                     if (provider == LocationManager.GPS_PROVIDER && !fineGranted) return@forEach
-                    locationManager.requestLocationUpdates(provider, 1000L, 1f, gpsListener, mainLooper)
+                    locationManager.requestLocationUpdates(provider, 1000L, 0f, gpsListener, mainLooper)
                     started = true
                 } catch (_: SecurityException) {
                     // Continue with the other provider if this one is not permitted.
@@ -913,7 +924,11 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         mapView.onResume()
-        if (mapStyleReady) ensureLocationPermission()
+        // Re-check after the MapView resumes. The style callback also starts GPS
+        // on a cold launch, while this path reliably restores updates after returning.
+        mapView.post {
+            if (mapStyleReady) ensureLocationPermission()
+        }
     }
 
     override fun onPause() {
