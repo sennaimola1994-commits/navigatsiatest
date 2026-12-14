@@ -6,6 +6,8 @@ import android.view.animation.LinearInterpolator
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -264,6 +266,21 @@ class MainActivity : Activity() {
             setPadding(dp(12), dp(9), dp(12), dp(9))
             background = rounded(Color.rgb(10, 29, 46), 12)
             elevation = dp(7).toFloat()
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Нажмите, чтобы скопировать текущие координаты"
+            setOnClickListener {
+                val coordinates = lastKnownLocation?.let {
+                    String.format(Locale.US, "%.5f, %.5f", it.latitude, it.longitude)
+                }
+                if (coordinates == null) {
+                    Toast.makeText(this@MainActivity, "Координаты пока недоступны", Toast.LENGTH_SHORT).show()
+                } else {
+                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Координаты TRUCK NAVI", coordinates))
+                    Toast.makeText(this@MainActivity, "Координаты скопированы: $coordinates", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
         root.addView(locationInfo, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
