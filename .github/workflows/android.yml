@@ -11,6 +11,7 @@ on:
       - main
       - feature/create-route-menu-item
       - feature/premium-main-menu
+      - feature/gps-arrow-smooth-motion
   workflow_dispatch:
 
 jobs:
