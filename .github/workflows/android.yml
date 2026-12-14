@@ -5,6 +5,7 @@ on:
       - main
       - feature/premium-main-menu
       - feature/gps-follow-clean-road-position
+      - feature/gps-arrow-smooth-motion
   pull_request:
     branches:
       - main
