@@ -322,19 +322,33 @@ class MainActivity : Activity() {
             elevation = dp(8).toFloat()
             setOnClickListener {
                 mapView.getMapAsync { map ->
-                    val location = lastKnownLocation
-                    navigationFollowEnabled = location != null
-                    if (location != null) {
-                        navigationDisplayLatitude = location.latitude
-                        navigationDisplayLongitude = location.longitude
-                        navigationDisplayBearing = lastHeading
+                    // Restore the live navigation state, not just the map center.
+                    val location = lastKnownLocation ?: latestNavigationFix
+                    if (location == null) {
+                        Toast.makeText(this@MainActivity, "Ожидаю сигнал GPS", Toast.LENGTH_SHORT).show()
+                        return@getMapAsync
                     }
+
+                    navigationFollowEnabled = true
+                    navigationDisplayLatitude = location.latitude
+                    navigationDisplayLongitude = location.longitude
+                    navigationDisplayBearing = lastHeading
+                    lastNavigationFrameMs = SystemClock.elapsedRealtime()
+
+                    // The arrow is a screen-space overlay. Show it immediately,
+                    // without waiting for the next GPS update.
+                    locationArrowView?.visibility = View.VISIBLE
+                    locationArrowView?.rotation = 0f
+
+                    val cameraPosition = CameraPosition.Builder()
+                        .target(LatLng(location.latitude, location.longitude))
+                        .zoom(17.0)
+                        .bearing(lastHeading.toDouble())
+                        .tilt(45.0)
+                        .build()
                     map.animateCamera(
-                        org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(
-                            location?.let { LatLng(it.latitude, it.longitude) } ?: (map.cameraPosition.target ?: LatLng(51.9194, 19.1451)),
-                            if (location != null) 16.5 else 6.0
-                        ),
-                        650
+                        org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(cameraPosition),
+                        700
                     )
                 }
             }
