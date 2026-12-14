@@ -4,10 +4,12 @@ on:
     branches:
       - main
       - feature/premium-main-menu
+      - feature/gps-follow-clean-road-position
   pull_request:
     branches:
       - main
       - feature/create-route-menu-item
+      - feature/premium-main-menu
   workflow_dispatch:
 
 jobs:
