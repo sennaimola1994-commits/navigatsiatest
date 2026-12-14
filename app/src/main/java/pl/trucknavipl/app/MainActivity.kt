@@ -373,17 +373,17 @@ class MainActivity : Activity() {
         onClick: () -> Unit
     ): View {
         val tile = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(10), dp(10), dp(10))
+            setPadding(dp(13), dp(10), dp(14), dp(10))
             background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.rgb(22, 48, 69), Color.rgb(13, 30, 47))
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.rgb(22, 49, 72), Color.rgb(12, 29, 46))
             ).apply {
-                cornerRadius = dp(17).toFloat()
-                setStroke(dp(1), Color.rgb(43, 79, 104))
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), Color.rgb(43, 82, 109))
             }
-            elevation = dp(3).toFloat()
+            elevation = dp(4).toFloat()
             isClickable = true
             isFocusable = true
             contentDescription = "$title. $subtitle"
@@ -392,29 +392,53 @@ class MainActivity : Activity() {
 
         val iconBadge = TextView(this).apply {
             text = symbol
-            textSize = if (symbol == "Ad") 15f else 23f
+            textSize = if (symbol == "🚛") 23f else 25f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(accentColor)
             gravity = Gravity.CENTER
-            background = rounded(Color.rgb(12, 39, 59), 12)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(17, 61, 88), Color.rgb(10, 39, 61))
+            ).apply {
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), Color.rgb(35, 91, 124))
+            }
         }
-        tile.addView(iconBadge, LinearLayout.LayoutParams(dp(39), dp(37)))
+        tile.addView(iconBadge, LinearLayout.LayoutParams(dp(51), dp(51)))
 
-        tile.addView(TextView(this).apply {
+        val textBlock = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(13), 0, dp(7), 0)
+        }
+        textBlock.addView(TextView(this).apply {
             text = title
-            textSize = 13f
+            textSize = 14f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
-            maxLines = 2
-            setPadding(0, dp(8), 0, dp(2))
+            maxLines = 1
         })
-
-        tile.addView(TextView(this).apply {
+        textBlock.addView(TextView(this).apply {
             text = subtitle
-            textSize = 10f
+            textSize = 11f
             setTextColor(mutedColor)
             maxLines = 2
-        })
+            setPadding(0, dp(4), 0, 0)
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+        tile.addView(textBlock, LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.MATCH_PARENT, 1f
+        ))
+
+        tile.addView(TextView(this).apply {
+            text = "›"
+            textSize = 30f
+            setTextColor(Color.rgb(91, 169, 205))
+            gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(dp(22), dp(48)))
+
         return tile
     }
 
