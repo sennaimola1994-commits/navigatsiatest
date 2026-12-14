@@ -338,45 +338,63 @@ class MainActivity : Activity() {
     private fun showMyLocation(rawLocation: Location) {
         val map = truckMap ?: return
 
-        // Smooth noisy GPS fixes without suppressing valid position updates.
+        // Light position filtering only. Never reject a valid GPS fix.
         val previous = smoothedLocation
         val filtered = Location(rawLocation)
         if (previous != null) {
             val distance = previous.distanceTo(rawLocation)
             val elapsedMs = (rawLocation.time - previous.time).coerceAtLeast(0L)
-            val discontinuous = distance > 250f && elapsedMs < 10_000L
-            if (!discontinuous) {
+            val jump = distance > 250f && elapsedMs < 10_000L
+            if (!jump) {
                 val accuracy = if (rawLocation.hasAccuracy()) rawLocation.accuracy else 25f
                 val alpha = when {
-                    accuracy <= 8f -> 0.72f
-                    accuracy <= 20f -> 0.62f
-                    else -> 0.50f
+                    accuracy <= 8f -> 0.78f
+                    accuracy <= 20f -> 0.68f
+                    else -> 0.56f
                 }
                 filtered.latitude = previous.latitude + (rawLocation.latitude - previous.latitude) * alpha
                 filtered.longitude = previous.longitude + (rawLocation.longitude - previous.longitude) * alpha
             }
         }
+
+        // Calculate course from GPS bearing; use the track between fixes as a fallback.
+        var targetHeading = lastHeading
+        if (filtered.hasBearing() && filtered.hasSpeed() && filtered.speed >= 1.2f) {
+            targetHeading = filtered.bearing
+        } else if (previous != null && previous.distanceTo(filtered) >= 2.5f) {
+            targetHeading = previous.bearingTo(filtered)
+        }
+
         smoothedLocation = filtered
         lastKnownLocation = filtered
 
-        // Prefer GPS course while actually moving. At very low speed GPS bearing is
-        // unstable, so keep the last reliable heading instead of spinning the arrow.
-        if (filtered.hasBearing() && filtered.hasSpeed() && filtered.speed >= 1.4f) {
-            val target = filtered.bearing
-            val delta = ((target - lastHeading + 540f) % 360f) - 180f
-            val turnAlpha = if (filtered.speed >= 5f) 0.42f else 0.24f
-            lastHeading = (lastHeading + delta * turnAlpha + 360f) % 360f
-        }
-
         val point = LatLng(filtered.latitude, filtered.longitude)
-        val currentPoint = myLocationMarker?.position
-        if (myLocationMarker == null) {
+        val marker = myLocationMarker
+        if (marker == null) {
             val icon = IconFactory.getInstance(this).fromBitmap(createLocationArrow())
-            myLocationMarker = map.addMarker(MarkerOptions().position(point).icon(icon))
+            myLocationMarker = map.addMarker(
+                MarkerOptions().position(point).icon(icon).rotation(targetHeading)
+            )
+            lastHeading = targetHeading
+            // Keep the map north-up. The marker alone rotates to the vehicle's course.
+            map.moveCamera(
+                org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(
+                    CameraPosition.Builder()
+                        .target(point)
+                        .zoom(17.0)
+                        .bearing(0.0)
+                        .tilt(0.0)
+                        .build()
+                )
+            )
         } else {
-            // Animate the marker between successive GPS fixes rather than teleporting it.
+            // Retarget from the currently rendered marker position. A single animator
+            // moves the marker and camera together, preventing the marker from blinking
+            // or being left behind by repeatedly interrupted camera animations.
             markerAnimator?.cancel()
-            val from = currentPoint ?: point
+            val from = marker.position ?: point
+            val startHeading = marker.rotation
+            val headingDelta = ((targetHeading - startHeading + 540f) % 360f) - 180f
             val distance = Location("").apply {
                 latitude = from.latitude
                 longitude = from.longitude
@@ -384,43 +402,28 @@ class MainActivity : Activity() {
                 latitude = point.latitude
                 longitude = point.longitude
             })
-            val duration = when {
-                distance > 150f -> 450L
-                distance > 60f -> 650L
-                else -> 950L
-            }
+            val duration = (distance / 12f * 1000f).toLong().coerceIn(700L, 1400L)
+
             markerAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
                 this.duration = duration
                 interpolator = LinearInterpolator()
-                addUpdateListener { animator ->
-                    val fraction = animator.animatedValue as Float
-                    val lat = from.latitude + (point.latitude - from.latitude) * fraction
-                    val lon = from.longitude + (point.longitude - from.longitude) * fraction
-                    myLocationMarker?.position = LatLng(lat, lon)
+                addUpdateListener { animation ->
+                    val t = animation.animatedValue as Float
+                    val lat = from.latitude + (point.latitude - from.latitude) * t
+                    val lon = from.longitude + (point.longitude - from.longitude) * t
+                    val movingPoint = LatLng(lat, lon)
+                    marker.position = movingPoint
+                    marker.rotation = (startHeading + headingDelta * t + 360f) % 360f
+
+                    // Camera follows on every animation frame, without starting a new
+                    // competing animateCamera() operation for each GPS callback.
+                    map.moveCamera(
+                        org.maplibre.android.camera.CameraUpdateFactory.newLatLng(movingPoint)
+                    )
                 }
                 start()
             }
-        }
-
-        // The arrow artwork always points to the top of the screen. The map itself
-        // rotates to the current course, so the arrow points forward without double rotation.
-        val now = SystemClock.elapsedRealtime()
-        if (lastCameraUpdateMs == 0L || now - lastCameraUpdateMs >= 850L) {
-            val camera = CameraPosition.Builder()
-                .target(point)
-                .zoom(17.0)
-                .bearing(lastHeading.toDouble())
-                .tilt(35.0)
-                .build()
-            if (lastCameraUpdateMs == 0L) {
-                map.moveCamera(org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(camera))
-            } else {
-                map.animateCamera(
-                    org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(camera),
-                    900
-                )
-            }
-            lastCameraUpdateMs = now
+            lastHeading = (targetHeading + 360f) % 360f
         }
 
         val accuracy = if (filtered.hasAccuracy()) "±${filtered.accuracy.toInt()} м" else "GPS"
