@@ -1,6 +1,7 @@
 package pl.trucknavipl.app
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -156,7 +157,7 @@ class MainActivity : Activity() {
         actions.addView(action("⌖", "Маршрут") { showComingSoon("Построение маршрута") }, weightParams())
         actions.addView(action("P", "Паркинг") { showComingSoon("Поиск парковок") }, weightParams())
         actions.addView(action("⛽", "Топливо") { showComingSoon("Поиск заправок") }, weightParams())
-        actions.addView(action("☰", "Меню") { showComingSoon("Главное меню") }, weightParams())
+        actions.addView(action("☰", "Меню") { showMainMenu() }, weightParams())
         bottomPanel.addView(actions)
 
         root.addView(
@@ -203,6 +204,16 @@ class MainActivity : Activity() {
                 .zoom(5.5)
                 .build()
         }
+    }
+
+    private fun showMainMenu() {
+        AlertDialog.Builder(this)
+            .setTitle("Главное меню")
+            .setItems(arrayOf("Создать маршрут")) { _, _ ->
+                showComingSoon("Создание маршрута")
+            }
+            .setNegativeButton("Закрыть", null)
+            .show()
     }
 
     private fun lane(arrow: String, caption: String): View {
