@@ -1,9 +1,20 @@
 package pl.trucknavipl.app
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.LinearGradient
+import android.graphics.Shader
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -17,6 +28,9 @@ import android.widget.TextView
 import android.widget.Toast
 
 import org.maplibre.android.MapLibre
+import org.maplibre.android.annotations.Marker
+import org.maplibre.android.annotations.MarkerOptions
+import org.maplibre.android.annotations.IconFactory
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapView
@@ -29,10 +43,24 @@ class MainActivity : Activity() {
     private val mutedColor = Color.rgb(164, 190, 211)
 
     private lateinit var mapView: MapView
+    private lateinit var locationManager: LocationManager
+    private var truckMap: org.maplibre.android.maps.MapLibreMap? = null
+    private var myLocationMarker: Marker? = null
+    private var lastKnownLocation: Location? = null
+    private var locationInfo: TextView? = null
+    private var locationUpdatesStarted = false
+    private val locationPermissionRequest = 4102
+
+    private val gpsListener = object : LocationListener {
+        override fun onLocationChanged(location: Location) {
+            showMyLocation(location)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         MapLibre.getInstance(this)
+        locationManager = getSystemService(LOCATION_SERVICE) as LocationManager
 
         window.statusBarColor = backgroundColor
         window.navigationBarColor = backgroundColor
@@ -174,6 +202,22 @@ class MainActivity : Activity() {
             }
         )
 
+        // Индикатор состояния GPS и координат текущего местоположения.
+        locationInfo = TextView(this).apply {
+            text = "GPS  •  ПОИСК СИГНАЛА"
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            background = rounded(Color.rgb(10, 29, 46), 12)
+            elevation = dp(7).toFloat()
+        }
+        root.addView(locationInfo, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.END
+        ).apply { setMargins(0, dp(105), dp(14), 0) })
+
         // Кнопка центрирования карты.
         val recenter = TextView(this).apply {
             text = "◎"
@@ -186,7 +230,8 @@ class MainActivity : Activity() {
                 mapView.getMapAsync { map ->
                     map.animateCamera(
                         org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(
-                            LatLng(51.9194, 19.1451), 6.0
+                            lastKnownLocation?.let { LatLng(it.latitude, it.longitude) } ?: map.cameraPosition.target,
+                            if (lastKnownLocation != null) 16.5 else 6.0
                         )
                     )
                 }
@@ -201,6 +246,7 @@ class MainActivity : Activity() {
         setContentView(root)
 
         mapView.getMapAsync { map ->
+            truckMap = map
             map.setStyle("https://tiles.openfreemap.org/styles/liberty")
             map.cameraPosition = CameraPosition.Builder()
                 .target(LatLng(51.9194, 19.1451))
