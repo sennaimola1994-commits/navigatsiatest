@@ -209,7 +209,6 @@ class MainActivity : Activity() {
         root.addView(frame, FrameLayout.LayoutParams(-1, -1))
         mapView.isClickable = true
         mapView.isFocusable = true
-        mapView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         mapView.getMapAsync { map ->
             truckMap = map
             map.uiSettings.isScrollGesturesEnabled = true
