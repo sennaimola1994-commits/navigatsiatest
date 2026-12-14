@@ -8,6 +8,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -154,7 +155,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(10), 0, 0)
         }
-        actions.addView(action("⌖", "Маршрут") { showComingSoon("Построение маршрута") }, weightParams())
+        actions.addView(action("⌕", "Маршрут") { showRouteDialog() }, weightParams())
         actions.addView(action("P", "Паркинг") { showComingSoon("Поиск парковок") }, weightParams())
         actions.addView(action("⛽", "Топливо") { showComingSoon("Поиск заправок") }, weightParams())
         actions.addView(action("☰", "Меню") { showMainMenu() }, weightParams())
@@ -207,13 +208,79 @@ class MainActivity : Activity() {
     }
 
     private fun showMainMenu() {
+        val items = arrayOf(
+            "Маршрут",
+            "Настройка окна навигации",
+            "Профиль грузовика",
+            "Камера",
+            "Выход из навигации"
+        )
+
         AlertDialog.Builder(this)
             .setTitle("Главное меню")
-            .setItems(arrayOf("Создать маршрут")) { _, _ ->
-                showComingSoon("Создание маршрута")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> showRouteDialog()
+                    1 -> showComingSoon("Настройка окна навигации")
+                    2 -> showComingSoon("Профиль грузовика")
+                    3 -> showComingSoon("Камера")
+                    4 -> finishAffinity()
+                }
             }
             .setNegativeButton("Закрыть", null)
             .show()
+    }
+
+    private fun showRouteDialog() {
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+
+        val addressInput = EditText(this).apply {
+            hint = "Введите адрес или координаты"
+            textSize = 16f
+            singleLine = true
+            setTextColor(Color.WHITE)
+            setHintTextColor(mutedColor)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = rounded(Color.rgb(20, 48, 70), 10)
+        }
+        content.addView(addressInput, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(54)
+        ))
+
+        val favoritesButton = TextView(this).apply {
+            text = "☆  Выбрать адрес из избранного"
+            textSize = 14f
+            setTextColor(accentColor)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(14), dp(4), dp(8))
+            setOnClickListener {
+                showComingSoon("Избранные адреса")
+            }
+        }
+        content.addView(favoritesButton)
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Маршрут")
+            .setView(content)
+            .setPositiveButton("Продолжить", null)
+            .setNegativeButton("Закрыть", null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val destination = addressInput.text.toString().trim()
+                if (destination.isEmpty()) {
+                    addressInput.error = "Введите адрес или координаты"
+                } else {
+                    dialog.dismiss()
+                    showComingSoon("Поиск маршрута: $destination")
+                }
+            }
+        }
+        dialog.show()
     }
 
     private fun lane(arrow: String, caption: String): View {
