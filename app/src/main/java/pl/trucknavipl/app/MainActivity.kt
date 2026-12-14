@@ -1,9 +1,21 @@
 package pl.trucknavipl.app
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.LinearGradient
+import android.graphics.Shader
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import java.util.Locale
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -17,9 +29,13 @@ import android.widget.TextView
 import android.widget.Toast
 
 import org.maplibre.android.MapLibre
+import org.maplibre.android.annotations.Marker
+import org.maplibre.android.annotations.MarkerOptions
+import org.maplibre.android.annotations.IconFactory
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.Style
 
 class MainActivity : Activity() {
 
@@ -29,10 +45,25 @@ class MainActivity : Activity() {
     private val mutedColor = Color.rgb(164, 190, 211)
 
     private lateinit var mapView: MapView
+    private lateinit var locationManager: LocationManager
+    private var truckMap: org.maplibre.android.maps.MapLibreMap? = null
+    private var myLocationMarker: Marker? = null
+    private var lastKnownLocation: Location? = null
+    private var locationInfo: TextView? = null
+    private var locationUpdatesStarted = false
+    private var mapStyleReady = false
+    private val locationPermissionRequest = 4102
+
+    private val gpsListener = object : LocationListener {
+        override fun onLocationChanged(location: Location) {
+            showMyLocation(location)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         MapLibre.getInstance(this)
+        locationManager = getSystemService(LOCATION_SERVICE) as LocationManager
 
         window.statusBarColor = backgroundColor
         window.navigationBarColor = backgroundColor
@@ -174,6 +205,22 @@ class MainActivity : Activity() {
             }
         )
 
+        // Индикатор состояния GPS и координат текущего местоположения.
+        locationInfo = TextView(this).apply {
+            text = "GPS  •  ПОИСК СИГНАЛА"
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            background = rounded(Color.rgb(10, 29, 46), 12)
+            elevation = dp(7).toFloat()
+        }
+        root.addView(locationInfo, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.END
+        ).apply { setMargins(0, dp(140), dp(14), 0) })
+
         // Кнопка центрирования карты.
         val recenter = TextView(this).apply {
             text = "◎"
@@ -186,7 +233,8 @@ class MainActivity : Activity() {
                 mapView.getMapAsync { map ->
                     map.animateCamera(
                         org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(
-                            LatLng(51.9194, 19.1451), 6.0
+                            lastKnownLocation?.let { LatLng(it.latitude, it.longitude) } ?: (map.cameraPosition.target ?: LatLng(51.9194, 19.1451)),
+                            if (lastKnownLocation != null) 16.5 else 6.0
                         )
                     )
                 }
@@ -201,11 +249,149 @@ class MainActivity : Activity() {
         setContentView(root)
 
         mapView.getMapAsync { map ->
-            map.setStyle("https://tiles.openfreemap.org/styles/liberty")
+            truckMap = map
+            map.setStyle("https://tiles.openfreemap.org/styles/liberty", object : Style.OnStyleLoaded {
+                override fun onStyleLoaded(style: Style) {
+                    mapStyleReady = true
+                    ensureLocationPermission()
+                }
+            })
             map.cameraPosition = CameraPosition.Builder()
                 .target(LatLng(51.9194, 19.1451))
                 .zoom(5.5)
                 .build()
+        }
+    }
+
+    private fun ensureLocationPermission() {
+        val fineGranted = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarseGranted = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (fineGranted || coarseGranted) {
+            startLocationUpdates()
+        } else {
+            locationInfo?.text = "GPS  •  НУЖНО РАЗРЕШЕНИЕ"
+            requestPermissions(
+                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+                locationPermissionRequest
+            )
+        }
+    }
+
+    private fun startLocationUpdates() {
+        if (locationUpdatesStarted || !::locationManager.isInitialized) return
+        val fineGranted = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarseGranted = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!fineGranted && !coarseGranted) return
+        try {
+            val provider = if (fineGranted && locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                LocationManager.GPS_PROVIDER
+            } else {
+                LocationManager.NETWORK_PROVIDER
+            }
+            locationManager.getLastKnownLocation(provider)?.let { showMyLocation(it) }
+            locationManager.requestLocationUpdates(provider, 1000L, 2f, gpsListener, mainLooper)
+            locationUpdatesStarted = true
+            locationInfo?.text = if (fineGranted) "GPS  •  ОПРЕДЕЛЯЕМ ПОЗИЦИЮ" else "GPS  •  ПРИБЛИЗИТЕЛЬНО"
+        } catch (_: SecurityException) {
+            locationInfo?.text = "GPS  •  НЕТ ДОСТУПА"
+        } catch (_: IllegalArgumentException) {
+            locationInfo?.text = "GPS  •  НЕТ СИГНАЛА"
+        }
+    }
+
+    private fun stopLocationUpdates() {
+        if (!locationUpdatesStarted) return
+        try {
+            locationManager.removeUpdates(gpsListener)
+        } catch (_: SecurityException) {
+        }
+        locationUpdatesStarted = false
+    }
+
+    private fun showMyLocation(location: Location) {
+        lastKnownLocation = location
+        val map = truckMap ?: return
+        val point = LatLng(location.latitude, location.longitude)
+        val heading = if (location.hasBearing()) location.bearing else 0f
+        val icon = IconFactory.getInstance(this).fromBitmap(createLocationArrow(heading))
+        if (myLocationMarker == null) {
+            myLocationMarker = map.addMarker(
+                MarkerOptions().position(point).icon(icon)
+            )
+            map.animateCamera(
+                org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(point, 16.5)
+            )
+        } else {
+            myLocationMarker?.position = point
+            myLocationMarker?.icon = icon
+        }
+        val accuracy = if (location.hasAccuracy()) "±${location.accuracy.toInt()} м" else "GPS"
+        val coordinates = String.format(Locale.US, "%.5f, %.5f", location.latitude, location.longitude)
+        locationInfo?.text = "GPS  •  $accuracy\n$coordinates"
+        locationInfo?.contentDescription =
+            "Ваше местоположение: $coordinates. Точность: $accuracy"
+    }
+
+    private fun createLocationArrow(bearing: Float): Bitmap {
+        val size = dp(64)
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.save()
+        canvas.rotate(bearing, size / 2f, size / 2f)
+        val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(75, 38, 183, 255)
+            setShadowLayer(dp(9).toFloat(), 0f, dp(3).toFloat(), Color.BLACK)
+        }
+        canvas.drawCircle(size / 2f, size / 2f, size * 0.43f, halo)
+        val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(0, 8, 20)
+            setShadowLayer(dp(5).toFloat(), 0f, dp(3).toFloat(), Color.BLACK)
+        }
+        val face = Path().apply {
+            moveTo(size * 0.50f, size * 0.09f)
+            lineTo(size * 0.84f, size * 0.84f)
+            lineTo(size * 0.50f, size * 0.66f)
+            lineTo(size * 0.16f, size * 0.84f)
+            close()
+        }
+        canvas.drawPath(face, shadow)
+        val facePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(0f, size * 0.08f, size.toFloat(), size.toFloat(),
+                intArrayOf(Color.rgb(153, 241, 255), Color.rgb(0, 151, 255), Color.rgb(0, 78, 190)),
+                null, Shader.TileMode.CLAMP)
+        }
+        canvas.drawPath(face, facePaint)
+        val leftFacet = Path().apply {
+            moveTo(size * 0.50f, size * 0.09f)
+            lineTo(size * 0.50f, size * 0.66f)
+            lineTo(size * 0.16f, size * 0.84f)
+            close()
+        }
+        canvas.drawPath(leftFacet, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(125, 220, 250, 255)
+        })
+        canvas.drawPath(face, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeWidth = dp(2).toFloat()
+        })
+        canvas.restore()
+        return bitmap
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == locationPermissionRequest) {
+            if (grantResults.any { it == PackageManager.PERMISSION_GRANTED }) {
+                if (mapStyleReady) startLocationUpdates()
+            } else {
+                locationInfo?.text = "GPS  •  РАЗРЕШЕНИЕ ОТКЛОНЕНО"
+                Toast.makeText(this, "Разреши доступ к местоположению, чтобы видеть себя на карте", Toast.LENGTH_LONG).show()
+            }
         }
     }
 
@@ -570,9 +756,11 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         mapView.onResume()
+        if (mapStyleReady) ensureLocationPermission()
     }
 
     override fun onPause() {
+        stopLocationUpdates()
         mapView.onPause()
         super.onPause()
     }
