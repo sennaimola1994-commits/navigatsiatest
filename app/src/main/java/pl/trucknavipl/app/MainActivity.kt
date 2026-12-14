@@ -230,7 +230,7 @@ class MainActivity : Activity() {
                 mapView.getMapAsync { map ->
                     map.animateCamera(
                         org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(
-                            lastKnownLocation?.let { LatLng(it.latitude, it.longitude) } ?: map.cameraPosition.target,
+                            lastKnownLocation?.let { LatLng(it.latitude, it.longitude) } ?: (map.cameraPosition.target ?: LatLng(51.9194, 19.1451)),
                             if (lastKnownLocation != null) 16.5 else 6.0
                         )
                     )
@@ -309,7 +309,7 @@ class MainActivity : Activity() {
         val icon = IconFactory.getInstance(this).fromBitmap(createLocationArrow(heading))
         if (myLocationMarker == null) {
             myLocationMarker = map.addMarker(
-                MarkerOptions().position(point).icon(icon).anchor(0.5f, 0.5f)
+                MarkerOptions().position(point).icon(icon)
             )
             map.animateCamera(
                 org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(point, 16.5)
@@ -365,7 +365,7 @@ class MainActivity : Activity() {
         canvas.drawPath(face, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             style = Paint.Style.STROKE
-            strokeWidth = dp(1.6).toFloat()
+            strokeWidth = dp(2).toFloat()
         })
         canvas.restore()
         return bitmap
