@@ -8,6 +8,7 @@ on:
     branches:
       - main
       - feature/create-route-menu-item
+      - feature/premium-main-menu
   workflow_dispatch:
 
 jobs:
