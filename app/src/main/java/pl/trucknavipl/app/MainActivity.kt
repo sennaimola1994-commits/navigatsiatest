@@ -15,6 +15,7 @@ import android.graphics.Shader
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import java.util.Locale
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -34,6 +35,7 @@ import org.maplibre.android.annotations.IconFactory
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.Style
 
 class MainActivity : Activity() {
 
@@ -49,6 +51,7 @@ class MainActivity : Activity() {
     private var lastKnownLocation: Location? = null
     private var locationInfo: TextView? = null
     private var locationUpdatesStarted = false
+    private var mapStyleReady = false
     private val locationPermissionRequest = 4102
 
     private val gpsListener = object : LocationListener {
@@ -216,7 +219,7 @@ class MainActivity : Activity() {
         root.addView(locationInfo, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.TOP or Gravity.END
-        ).apply { setMargins(0, dp(105), dp(14), 0) })
+        ).apply { setMargins(0, dp(140), dp(14), 0) })
 
         // Кнопка центрирования карты.
         val recenter = TextView(this).apply {
@@ -247,12 +250,16 @@ class MainActivity : Activity() {
 
         mapView.getMapAsync { map ->
             truckMap = map
-            map.setStyle("https://tiles.openfreemap.org/styles/liberty")
+            map.setStyle("https://tiles.openfreemap.org/styles/liberty", object : Style.OnStyleLoaded {
+                override fun onStyleLoaded(style: Style) {
+                    mapStyleReady = true
+                    ensureLocationPermission()
+                }
+            })
             map.cameraPosition = CameraPosition.Builder()
                 .target(LatLng(51.9194, 19.1451))
                 .zoom(5.5)
                 .build()
-            ensureLocationPermission()
         }
     }
 
@@ -319,9 +326,10 @@ class MainActivity : Activity() {
             myLocationMarker?.icon = icon
         }
         val accuracy = if (location.hasAccuracy()) "±${location.accuracy.toInt()} м" else "GPS"
-        locationInfo?.text = "GPS  •  $accuracy"
+        val coordinates = String.format(Locale.US, "%.5f, %.5f", location.latitude, location.longitude)
+        locationInfo?.text = "GPS  •  $accuracy\n$coordinates"
         locationInfo?.contentDescription =
-            "Ваше местоположение: ${location.latitude}, ${location.longitude}"
+            "Ваше местоположение: $coordinates. Точность: $accuracy"
     }
 
     private fun createLocationArrow(bearing: Float): Bitmap {
@@ -379,7 +387,7 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == locationPermissionRequest) {
             if (grantResults.any { it == PackageManager.PERMISSION_GRANTED }) {
-                startLocationUpdates()
+                if (mapStyleReady) startLocationUpdates()
             } else {
                 locationInfo?.text = "GPS  •  РАЗРЕШЕНИЕ ОТКЛОНЕНО"
                 Toast.makeText(this, "Разреши доступ к местоположению, чтобы видеть себя на карте", Toast.LENGTH_LONG).show()
@@ -748,7 +756,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         mapView.onResume()
-        if (truckMap != null) ensureLocationPermission()
+        if (mapStyleReady) ensureLocationPermission()
     }
 
     override fun onPause() {
