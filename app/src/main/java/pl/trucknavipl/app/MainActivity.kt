@@ -19,6 +19,7 @@ import java.util.Locale
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.widget.EditText
@@ -52,6 +53,9 @@ class MainActivity : Activity() {
     private var locationInfo: TextView? = null
     private var locationUpdatesStarted = false
     private var mapStyleReady = false
+    private var smoothedLocation: Location? = null
+    private var lastHeading = 0f
+    private var lastCameraUpdateMs = 0L
     private val locationPermissionRequest = 4102
 
     private val gpsListener = object : LocationListener {
@@ -308,25 +312,70 @@ class MainActivity : Activity() {
         locationUpdatesStarted = false
     }
 
-    private fun showMyLocation(location: Location) {
-        lastKnownLocation = location
+    private fun showMyLocation(rawLocation: Location) {
+        // Отбрасываем неточные фиксы и физически неправдоподобные скачки GPS.
+        if (rawLocation.hasAccuracy() && rawLocation.accuracy > 45f && smoothedLocation != null) return
+        val previous = smoothedLocation
+        if (previous != null) {
+            val elapsedSeconds = ((rawLocation.time - previous.time).coerceAtLeast(1L)) / 1000f
+            val distance = previous.distanceTo(rawLocation)
+            val allowedJump = maxOf(120f, elapsedSeconds * 55f +
+                (if (rawLocation.hasAccuracy()) rawLocation.accuracy else 25f) +
+                (if (previous.hasAccuracy()) previous.accuracy else 25f))
+            if (distance > allowedJump) return
+        }
+
+        val filtered = Location(rawLocation)
+        if (previous != null) {
+            val accuracy = if (rawLocation.hasAccuracy()) rawLocation.accuracy else 25f
+            val alpha = when {
+                accuracy <= 8f -> 0.78f
+                accuracy <= 18f -> 0.66f
+                else -> 0.52f
+            }
+            filtered.latitude = previous.latitude + (rawLocation.latitude - previous.latitude) * alpha
+            filtered.longitude = previous.longitude + (rawLocation.longitude - previous.longitude) * alpha
+        }
+        smoothedLocation = filtered
+        lastKnownLocation = filtered
+
         val map = truckMap ?: return
-        val point = LatLng(location.latitude, location.longitude)
-        val heading = if (location.hasBearing()) location.bearing else 0f
+        val point = LatLng(filtered.latitude, filtered.longitude)
+        // На малой скорости курс GPS нестабилен. Сохраняем последнее надёжное направление.
+        val hasReliableCourse = filtered.hasBearing() &&
+            (!filtered.hasSpeed() || filtered.speed >= 1.8f)
+        if (hasReliableCourse) {
+            val target = filtered.bearing
+            val delta = ((target - lastHeading + 540f) % 360f) - 180f
+            lastHeading = (lastHeading + delta * 0.72f + 360f) % 360f
+        }
+        val heading = lastHeading
         val icon = IconFactory.getInstance(this).fromBitmap(createLocationArrow(heading))
         if (myLocationMarker == null) {
-            myLocationMarker = map.addMarker(
-                MarkerOptions().position(point).icon(icon)
-            )
-            map.animateCamera(
-                org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(point, 16.5)
-            )
+            myLocationMarker = map.addMarker(MarkerOptions().position(point).icon(icon))
         } else {
             myLocationMarker?.position = point
             myLocationMarker?.icon = icon
         }
-        val accuracy = if (location.hasAccuracy()) "±${location.accuracy.toInt()} м" else "GPS"
-        val coordinates = String.format(Locale.US, "%.5f, %.5f", location.latitude, location.longitude)
+
+        // Режим сопровождения: камера плавно следует за машиной, не позволяя стрелке уйти с экрана.
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastCameraUpdateMs >= 850L || lastCameraUpdateMs == 0L) {
+            val camera = CameraPosition.Builder()
+                .target(point)
+                .zoom(17.0)
+                .bearing(heading.toDouble())
+                .tilt(42.0)
+                .build()
+            map.animateCamera(
+                org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(camera),
+                750
+            )
+            lastCameraUpdateMs = now
+        }
+
+        val accuracy = if (filtered.hasAccuracy()) "±${filtered.accuracy.toInt()} м" else "GPS"
+        val coordinates = String.format(Locale.US, "%.5f, %.5f", filtered.latitude, filtered.longitude)
         locationInfo?.text = "GPS  •  $accuracy\n$coordinates"
         locationInfo?.contentDescription =
             "Ваше местоположение: $coordinates. Точность: $accuracy"
@@ -336,44 +385,36 @@ class MainActivity : Activity() {
         val size = dp(64)
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
+        // Прозрачный фон без круговой подложки и теней, создававших чёрное пятно.
         canvas.save()
         canvas.rotate(bearing, size / 2f, size / 2f)
-        val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(75, 38, 183, 255)
-            setShadowLayer(dp(9).toFloat(), 0f, dp(3).toFloat(), Color.BLACK)
-        }
-        canvas.drawCircle(size / 2f, size / 2f, size * 0.43f, halo)
-        val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(0, 8, 20)
-            setShadowLayer(dp(5).toFloat(), 0f, dp(3).toFloat(), Color.BLACK)
-        }
         val face = Path().apply {
-            moveTo(size * 0.50f, size * 0.09f)
-            lineTo(size * 0.84f, size * 0.84f)
-            lineTo(size * 0.50f, size * 0.66f)
-            lineTo(size * 0.16f, size * 0.84f)
+            moveTo(size * 0.50f, size * 0.08f)
+            lineTo(size * 0.86f, size * 0.88f)
+            lineTo(size * 0.50f, size * 0.69f)
+            lineTo(size * 0.14f, size * 0.88f)
             close()
         }
-        canvas.drawPath(face, shadow)
         val facePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(0f, size * 0.08f, size.toFloat(), size.toFloat(),
-                intArrayOf(Color.rgb(153, 241, 255), Color.rgb(0, 151, 255), Color.rgb(0, 78, 190)),
+                intArrayOf(Color.rgb(178, 246, 255), Color.rgb(0, 158, 255), Color.rgb(0, 91, 210)),
                 null, Shader.TileMode.CLAMP)
         }
         canvas.drawPath(face, facePaint)
-        val leftFacet = Path().apply {
-            moveTo(size * 0.50f, size * 0.09f)
-            lineTo(size * 0.50f, size * 0.66f)
-            lineTo(size * 0.16f, size * 0.84f)
+        val facet = Path().apply {
+            moveTo(size * 0.50f, size * 0.08f)
+            lineTo(size * 0.50f, size * 0.69f)
+            lineTo(size * 0.14f, size * 0.88f)
             close()
         }
-        canvas.drawPath(leftFacet, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(125, 220, 250, 255)
+        canvas.drawPath(facet, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(105, 225, 250, 255)
         })
         canvas.drawPath(face, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             style = Paint.Style.STROKE
             strokeWidth = dp(2).toFloat()
+            strokeJoin = Paint.Join.ROUND
         })
         canvas.restore()
         return bitmap
