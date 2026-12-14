@@ -4,6 +4,7 @@ on:
     branches:
       - main
       - feature/premium-main-menu
+      - feature/gps-follow-clean-road-position
   pull_request:
     branches:
       - main
