@@ -286,20 +286,40 @@ class MainActivity : Activity() {
         val fineGranted = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val coarseGranted = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
         if (!fineGranted && !coarseGranted) return
+
+        var started = false
         try {
-            val provider = if (fineGranted && locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                LocationManager.GPS_PROVIDER
-            } else {
-                LocationManager.NETWORK_PROVIDER
+            // Use every available provider. Some devices report GPS as enabled but do not
+            // deliver fixes immediately; the network provider can supply the first position.
+            val providers = locationManager.getProviders(true)
+                .filter { it == LocationManager.GPS_PROVIDER || it == LocationManager.NETWORK_PROVIDER }
+                .distinct()
+
+            val lastFix = providers.mapNotNull { provider ->
+                try { locationManager.getLastKnownLocation(provider) } catch (_: SecurityException) { null }
+            }.maxByOrNull { it.time }
+            lastFix?.let { showMyLocation(it) }
+
+            providers.forEach { provider ->
+                try {
+                    if (provider == LocationManager.GPS_PROVIDER && !fineGranted) return@forEach
+                    locationManager.requestLocationUpdates(provider, 1000L, 1f, gpsListener, mainLooper)
+                    started = true
+                } catch (_: SecurityException) {
+                    // Continue with the other provider if this one is not permitted.
+                } catch (_: IllegalArgumentException) {
+                    // Provider is unavailable on this device.
+                }
             }
-            locationManager.getLastKnownLocation(provider)?.let { showMyLocation(it) }
-            locationManager.requestLocationUpdates(provider, 1000L, 2f, gpsListener, mainLooper)
-            locationUpdatesStarted = true
-            locationInfo?.text = if (fineGranted) "GPS  •  ОПРЕДЕЛЯЕМ ПОЗИЦИЮ" else "GPS  •  ПРИБЛИЗИТЕЛЬНО"
+
+            locationUpdatesStarted = started
+            locationInfo?.text = when {
+                started && fineGranted -> "GPS  •  ПОИСК СПУТНИКА"
+                started -> "GPS  •  ПРИБЛИЗИТЕЛЬНО"
+                else -> "GPS  •  НЕТ ДОСТУПНОГО СИГНАЛА"
+            }
         } catch (_: SecurityException) {
             locationInfo?.text = "GPS  •  НЕТ ДОСТУПА"
-        } catch (_: IllegalArgumentException) {
-            locationInfo?.text = "GPS  •  НЕТ СИГНАЛА"
         }
     }
 
@@ -313,35 +333,31 @@ class MainActivity : Activity() {
     }
 
     private fun showMyLocation(rawLocation: Location) {
-        // Отбрасываем неточные фиксы и физически неправдоподобные скачки GPS.
-        if (rawLocation.hasAccuracy() && rawLocation.accuracy > 45f && smoothedLocation != null) return
-        val previous = smoothedLocation
-        if (previous != null) {
-            val elapsedSeconds = ((rawLocation.time - previous.time).coerceAtLeast(1L)) / 1000f
-            val distance = previous.distanceTo(rawLocation)
-            val allowedJump = maxOf(120f, elapsedSeconds * 55f +
-                (if (rawLocation.hasAccuracy()) rawLocation.accuracy else 25f) +
-                (if (previous.hasAccuracy()) previous.accuracy else 25f))
-            if (distance > allowedJump) return
-        }
+        val map = truckMap ?: return
 
+        // Never hide the vehicle marker because of an accuracy threshold or a stale cached
+        // coordinate. A fresh fix far from the cached fix resets the filter immediately.
+        val previous = smoothedLocation
         val filtered = Location(rawLocation)
         if (previous != null) {
-            val accuracy = if (rawLocation.hasAccuracy()) rawLocation.accuracy else 25f
-            val alpha = when {
-                accuracy <= 8f -> 0.78f
-                accuracy <= 18f -> 0.66f
-                else -> 0.52f
+            val distance = previous.distanceTo(rawLocation)
+            val elapsedMs = (rawLocation.time - previous.time).coerceAtLeast(0L)
+            val isDiscontinuousFix = distance > 250f && elapsedMs < 10_000L
+            if (!isDiscontinuousFix) {
+                val accuracy = if (rawLocation.hasAccuracy()) rawLocation.accuracy else 25f
+                val alpha = when {
+                    accuracy <= 8f -> 0.78f
+                    accuracy <= 20f -> 0.68f
+                    else -> 0.55f
+                }
+                filtered.latitude = previous.latitude + (rawLocation.latitude - previous.latitude) * alpha
+                filtered.longitude = previous.longitude + (rawLocation.longitude - previous.longitude) * alpha
             }
-            filtered.latitude = previous.latitude + (rawLocation.latitude - previous.latitude) * alpha
-            filtered.longitude = previous.longitude + (rawLocation.longitude - previous.longitude) * alpha
         }
         smoothedLocation = filtered
         lastKnownLocation = filtered
 
-        val map = truckMap ?: return
         val point = LatLng(filtered.latitude, filtered.longitude)
-        // На малой скорости курс GPS нестабилен. Сохраняем последнее надёжное направление.
         val hasReliableCourse = filtered.hasBearing() &&
             (!filtered.hasSpeed() || filtered.speed >= 1.8f)
         if (hasReliableCourse) {
@@ -349,8 +365,8 @@ class MainActivity : Activity() {
             val delta = ((target - lastHeading + 540f) % 360f) - 180f
             lastHeading = (lastHeading + delta * 0.72f + 360f) % 360f
         }
-        val heading = lastHeading
-        val icon = IconFactory.getInstance(this).fromBitmap(createLocationArrow(heading))
+        val icon = IconFactory.getInstance(this).fromBitmap(createLocationArrow(lastHeading))
+
         if (myLocationMarker == null) {
             myLocationMarker = map.addMarker(MarkerOptions().position(point).icon(icon))
         } else {
@@ -358,25 +374,29 @@ class MainActivity : Activity() {
             myLocationMarker?.icon = icon
         }
 
-        // Режим сопровождения: камера плавно следует за машиной, не позволяя стрелке уйти с экрана.
+        // Always move the camera to the first real fix, then keep following subsequent fixes.
         val now = SystemClock.elapsedRealtime()
-        if (now - lastCameraUpdateMs >= 850L || lastCameraUpdateMs == 0L) {
+        if (lastCameraUpdateMs == 0L || now - lastCameraUpdateMs >= 800L) {
             val camera = CameraPosition.Builder()
                 .target(point)
                 .zoom(17.0)
-                .bearing(heading.toDouble())
-                .tilt(42.0)
+                .bearing(lastHeading.toDouble())
+                .tilt(35.0)
                 .build()
-            map.animateCamera(
-                org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(camera),
-                750
-            )
+            if (lastCameraUpdateMs == 0L) {
+                map.moveCamera(org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(camera))
+            } else {
+                map.animateCamera(
+                    org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(camera),
+                    650
+                )
+            }
             lastCameraUpdateMs = now
         }
 
         val accuracy = if (filtered.hasAccuracy()) "±${filtered.accuracy.toInt()} м" else "GPS"
         val coordinates = String.format(Locale.US, "%.5f, %.5f", filtered.latitude, filtered.longitude)
-        locationInfo?.text = "GPS  •  $accuracy\n$coordinates"
+        locationInfo?.text = "GPS  •  $accuracy\\n$coordinates"
         locationInfo?.contentDescription =
             "Ваше местоположение: $coordinates. Точность: $accuracy"
     }
