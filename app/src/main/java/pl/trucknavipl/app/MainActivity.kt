@@ -240,7 +240,7 @@ class MainActivity : Activity() {
         val addressInput = EditText(this).apply {
             hint = "Введите адрес или координаты"
             textSize = 16f
-            singleLine = true
+            setSingleLine(true)
             setTextColor(Color.WHITE)
             setHintTextColor(mutedColor)
             setPadding(dp(12), dp(12), dp(12), dp(12))
@@ -308,9 +308,11 @@ class MainActivity : Activity() {
         val item = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(dp(3), dp(3), dp(3), dp(3))
+            setPadding(dp(3), dp(6), dp(3), dp(6))
+            minimumHeight = dp(58)
             isClickable = true
             isFocusable = true
+            contentDescription = caption
             setOnClickListener { onClick() }
         }
         item.addView(label(symbol, 23f, accentColor, true))
