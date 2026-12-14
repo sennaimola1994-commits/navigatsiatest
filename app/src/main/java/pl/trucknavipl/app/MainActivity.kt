@@ -306,7 +306,7 @@ class MainActivity : Activity() {
         ))
 
         val mapButton = TextView(this).apply {
-            text = "⌖     ВЕРНУТЬСЯ НА КАРТУ"
+            text = "⌖     ВЕРНУТЬСЯ НА ГЛАВНЫЙ ЭКРАН"
             textSize = 14f
             typeface = Typeface.DEFAULT_BOLD
             letterSpacing = 0.06f
@@ -325,7 +325,7 @@ class MainActivity : Activity() {
         ))
 
         val exitButton = TextView(this).apply {
-            text = "Выйти из навигации"
+            text = "ВЫХОД ИЗ ПРИЛОЖЕНИЯ"
             textSize = 12f
             setTextColor(mutedColor)
             gravity = Gravity.CENTER
