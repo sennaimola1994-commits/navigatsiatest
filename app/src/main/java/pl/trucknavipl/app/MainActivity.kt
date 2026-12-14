@@ -46,6 +46,9 @@ import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
+import org.maplibre.android.annotations.Marker
+import org.maplibre.android.annotations.MarkerOptions
+import org.maplibre.android.annotations.IconFactory
 
 class MainActivity : Activity() {
 
@@ -77,6 +80,8 @@ class MainActivity : Activity() {
     private lateinit var locationManager: LocationManager
     private var truckMap: org.maplibre.android.maps.MapLibreMap? = null
     private var locationArrowView: ImageView? = null
+    // Geographic GPS marker remains attached to the real coordinate while the user browses the map.
+    private var gpsMarker: Marker? = null
     private var lastKnownLocation: Location? = null
     private var locationInfo: TextView? = null
     private var locationUpdatesStarted = false
@@ -339,6 +344,7 @@ class MainActivity : Activity() {
                     // without waiting for the next GPS update.
                     locationArrowView?.visibility = View.VISIBLE
                     locationArrowView?.rotation = 0f
+                    gpsMarker?.isVisible = false
 
                     val cameraPosition = CameraPosition.Builder()
                         .target(LatLng(location.latitude, location.longitude))
@@ -371,8 +377,10 @@ class MainActivity : Activity() {
             map.addOnCameraMoveStartedListener { reason ->
                 if (reason == org.maplibre.android.maps.MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
                     navigationFollowEnabled = false
-                    // The centered puck represents the live position only while following.
+                    // Switch from the centered navigation overlay to a map-anchored
+                    // marker so the real GPS position stays visible while panning/zooming.
                     locationArrowView?.visibility = View.INVISIBLE
+                    gpsMarker?.isVisible = true
                 }
             }
             map.setStyle("https://tiles.openfreemap.org/styles/liberty", object : Style.OnStyleLoaded {
@@ -859,6 +867,20 @@ class MainActivity : Activity() {
         locationArrowView?.rotation = 0f
 
         val target = LatLng(filtered.latitude, filtered.longitude)
+        val marker = gpsMarker
+        if (marker == null) {
+            gpsMarker = map.addMarker(
+                MarkerOptions()
+                    .position(target)
+                    .icon(IconFactory.getInstance(this).fromBitmap(createLocationArrow()))
+                    .rotation(targetHeading)
+                    .visible(!navigationFollowEnabled)
+            )
+        } else {
+            marker.position = target
+            marker.rotation = targetHeading
+            marker.isVisible = !navigationFollowEnabled
+        }
         if (lastCameraUpdateMs == 0L || map.cameraPosition.target == null) {
             navigationDisplayLatitude = target.latitude
             navigationDisplayLongitude = target.longitude
