@@ -110,9 +110,7 @@ class MainActivity : Activity() {
             background = rounded(Color.rgb(20, 48, 70), 12)
             setPadding(dp(8), dp(7), dp(8), dp(7))
         }
-        lanes.addView(lane("↖", "A2"))
-        lanes.addView(lane("↑", "прямо"))
-        lanes.addView(lane("↗", "съезд"))
+        lanes.addView(label("Нет активного маршрута", 12f, mutedColor, true))
         guidanceRow.addView(lanes, LinearLayout.LayoutParams(0, dp(64), 1f))
 
         val speedCard = LinearLayout(this).apply {
@@ -133,7 +131,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(dp(12), 0, 0, 0)
         }
-        speedLimit.addView(label("80", 22f, accentColor, true))
+        speedLimit.addView(label("—", 22f, accentColor, true))
         speedLimit.addView(label("лимит", 10f, mutedColor))
         speedCard.addView(currentSpeed)
         speedCard.addView(speedLimit)
