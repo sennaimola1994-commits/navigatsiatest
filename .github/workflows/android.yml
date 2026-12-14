@@ -6,11 +6,13 @@ on:
       - feature/premium-main-menu
       - feature/gps-follow-clean-road-position
       - feature/gps-arrow-smooth-motion
+      - feature/tablet-responsive-layout
   pull_request:
     branches:
       - main
       - feature/create-route-menu-item
       - feature/premium-main-menu
+      - feature/gps-arrow-smooth-motion
   workflow_dispatch:
 
 jobs:
