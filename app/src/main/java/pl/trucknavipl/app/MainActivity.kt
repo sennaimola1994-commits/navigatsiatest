@@ -53,6 +53,14 @@ class MainActivity : Activity() {
     private val panelColor = Color.rgb(13, 29, 46)
     private val accentColor = Color.rgb(45, 190, 255)
     private val mutedColor = Color.rgb(164, 190, 211)
+    // Shared palette aliases for restored route and directory screens.
+    private val bg = backgroundColor
+    private val panel = panelColor
+    private val panel2 = Color.rgb(21, 38, 55)
+    private val accent = accentColor
+    private val white = Color.WHITE
+    private val muted = mutedColor
+    private val stroke = Color.rgb(43, 64, 82)
 
     private lateinit var mapView: MapView
     private lateinit var root: FrameLayout
