@@ -1,6 +1,8 @@
 package pl.trucknavipl.app
 
 import android.Manifest
+import android.animation.ValueAnimator
+import android.view.animation.LinearInterpolator
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
@@ -56,6 +58,7 @@ class MainActivity : Activity() {
     private var smoothedLocation: Location? = null
     private var lastHeading = 0f
     private var lastCameraUpdateMs = 0L
+    private var markerAnimator: ValueAnimator? = null
     private val locationPermissionRequest = 4102
 
     private val gpsListener = object : LocationListener {
@@ -335,20 +338,19 @@ class MainActivity : Activity() {
     private fun showMyLocation(rawLocation: Location) {
         val map = truckMap ?: return
 
-        // Never hide the vehicle marker because of an accuracy threshold or a stale cached
-        // coordinate. A fresh fix far from the cached fix resets the filter immediately.
+        // Smooth noisy GPS fixes without suppressing valid position updates.
         val previous = smoothedLocation
         val filtered = Location(rawLocation)
         if (previous != null) {
             val distance = previous.distanceTo(rawLocation)
             val elapsedMs = (rawLocation.time - previous.time).coerceAtLeast(0L)
-            val isDiscontinuousFix = distance > 250f && elapsedMs < 10_000L
-            if (!isDiscontinuousFix) {
+            val discontinuous = distance > 250f && elapsedMs < 10_000L
+            if (!discontinuous) {
                 val accuracy = if (rawLocation.hasAccuracy()) rawLocation.accuracy else 25f
                 val alpha = when {
-                    accuracy <= 8f -> 0.78f
-                    accuracy <= 20f -> 0.68f
-                    else -> 0.55f
+                    accuracy <= 8f -> 0.72f
+                    accuracy <= 20f -> 0.62f
+                    else -> 0.50f
                 }
                 filtered.latitude = previous.latitude + (rawLocation.latitude - previous.latitude) * alpha
                 filtered.longitude = previous.longitude + (rawLocation.longitude - previous.longitude) * alpha
@@ -357,26 +359,53 @@ class MainActivity : Activity() {
         smoothedLocation = filtered
         lastKnownLocation = filtered
 
-        val point = LatLng(filtered.latitude, filtered.longitude)
-        val hasReliableCourse = filtered.hasBearing() &&
-            (!filtered.hasSpeed() || filtered.speed >= 1.8f)
-        if (hasReliableCourse) {
+        // Prefer GPS course while actually moving. At very low speed GPS bearing is
+        // unstable, so keep the last reliable heading instead of spinning the arrow.
+        if (filtered.hasBearing() && filtered.hasSpeed() && filtered.speed >= 1.4f) {
             val target = filtered.bearing
             val delta = ((target - lastHeading + 540f) % 360f) - 180f
-            lastHeading = (lastHeading + delta * 0.72f + 360f) % 360f
+            val turnAlpha = if (filtered.speed >= 5f) 0.42f else 0.24f
+            lastHeading = (lastHeading + delta * turnAlpha + 360f) % 360f
         }
-        val icon = IconFactory.getInstance(this).fromBitmap(createLocationArrow(lastHeading))
 
+        val point = LatLng(filtered.latitude, filtered.longitude)
+        val currentPoint = myLocationMarker?.position
         if (myLocationMarker == null) {
+            val icon = IconFactory.getInstance(this).fromBitmap(createLocationArrow())
             myLocationMarker = map.addMarker(MarkerOptions().position(point).icon(icon))
         } else {
-            myLocationMarker?.position = point
-            myLocationMarker?.icon = icon
+            // Animate the marker between successive GPS fixes rather than teleporting it.
+            markerAnimator?.cancel()
+            val from = currentPoint ?: point
+            val distance = Location("").apply {
+                latitude = from.latitude
+                longitude = from.longitude
+            }.distanceTo(Location("").apply {
+                latitude = point.latitude
+                longitude = point.longitude
+            })
+            val duration = when {
+                distance > 150f -> 450L
+                distance > 60f -> 650L
+                else -> 950L
+            }
+            markerAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                this.duration = duration
+                interpolator = LinearInterpolator()
+                addUpdateListener { animator ->
+                    val fraction = animator.animatedValue as Float
+                    val lat = from.latitude + (point.latitude - from.latitude) * fraction
+                    val lon = from.longitude + (point.longitude - from.longitude) * fraction
+                    myLocationMarker?.position = LatLng(lat, lon)
+                }
+                start()
+            }
         }
 
-        // Always move the camera to the first real fix, then keep following subsequent fixes.
+        // The arrow artwork always points to the top of the screen. The map itself
+        // rotates to the current course, so the arrow points forward without double rotation.
         val now = SystemClock.elapsedRealtime()
-        if (lastCameraUpdateMs == 0L || now - lastCameraUpdateMs >= 800L) {
+        if (lastCameraUpdateMs == 0L || now - lastCameraUpdateMs >= 850L) {
             val camera = CameraPosition.Builder()
                 .target(point)
                 .zoom(17.0)
@@ -388,7 +417,7 @@ class MainActivity : Activity() {
             } else {
                 map.animateCamera(
                     org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(camera),
-                    650
+                    900
                 )
             }
             lastCameraUpdateMs = now
@@ -401,13 +430,11 @@ class MainActivity : Activity() {
             "Ваше местоположение: $coordinates. Точность: $accuracy"
     }
 
-    private fun createLocationArrow(bearing: Float): Bitmap {
+    private fun createLocationArrow(): Bitmap {
         val size = dp(64)
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         // Прозрачный фон без круговой подложки и теней, создававших чёрное пятно.
-        canvas.save()
-        canvas.rotate(bearing, size / 2f, size / 2f)
         val face = Path().apply {
             moveTo(size * 0.50f, size * 0.08f)
             lineTo(size * 0.86f, size * 0.88f)
@@ -436,7 +463,6 @@ class MainActivity : Activity() {
             strokeWidth = dp(2).toFloat()
             strokeJoin = Paint.Join.ROUND
         })
-        canvas.restore()
         return bitmap
     }
 
