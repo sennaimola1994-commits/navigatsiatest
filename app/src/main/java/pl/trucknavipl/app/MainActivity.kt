@@ -310,6 +310,8 @@ class MainActivity : Activity() {
             map.addOnCameraMoveStartedListener { reason ->
                 if (reason == org.maplibre.android.maps.MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
                     navigationFollowEnabled = false
+                    // The centered puck represents the live position only while following.
+                    locationArrowView?.visibility = View.INVISIBLE
                 }
             }
             map.setStyle("https://tiles.openfreemap.org/styles/liberty", object : Style.OnStyleLoaded {
@@ -436,7 +438,7 @@ class MainActivity : Activity() {
         latestNavigationFix = Location(filtered)
         lastKnownLocation = filtered
         lastGpsReceivedElapsedMs = SystemClock.elapsedRealtime()
-        locationArrowView?.visibility = View.VISIBLE
+        locationArrowView?.visibility = if (navigationFollowEnabled) View.VISIBLE else View.INVISIBLE
         locationArrowView?.rotation = 0f
 
         val target = LatLng(filtered.latitude, filtered.longitude)
