@@ -63,6 +63,8 @@ class MainActivity : Activity() {
     private var navigationDisplayBearing = 0f
     private var lastNavigationFrameMs = 0L
     private var lastGpsReceivedElapsedMs = 0L
+    // User gestures temporarily take control from the GPS follow camera.
+    private var navigationFollowEnabled = true
     private val locationPermissionRequest = 4102
 
     private val gpsListener = object : LocationListener {
@@ -278,11 +280,19 @@ class MainActivity : Activity() {
             elevation = dp(8).toFloat()
             setOnClickListener {
                 mapView.getMapAsync { map ->
+                    val location = lastKnownLocation
+                    navigationFollowEnabled = location != null
+                    if (location != null) {
+                        navigationDisplayLatitude = location.latitude
+                        navigationDisplayLongitude = location.longitude
+                        navigationDisplayBearing = lastHeading
+                    }
                     map.animateCamera(
                         org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(
-                            lastKnownLocation?.let { LatLng(it.latitude, it.longitude) } ?: (map.cameraPosition.target ?: LatLng(51.9194, 19.1451)),
-                            if (lastKnownLocation != null) 16.5 else 6.0
-                        )
+                            location?.let { LatLng(it.latitude, it.longitude) } ?: (map.cameraPosition.target ?: LatLng(51.9194, 19.1451)),
+                            if (location != null) 16.5 else 6.0
+                        ),
+                        650
                     )
                 }
             }
@@ -297,6 +307,11 @@ class MainActivity : Activity() {
 
         mapView.getMapAsync { map ->
             truckMap = map
+            map.addOnCameraMoveStartedListener { reason ->
+                if (reason == org.maplibre.android.maps.MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
+                    navigationFollowEnabled = false
+                }
+            }
             map.setStyle("https://tiles.openfreemap.org/styles/liberty", object : Style.OnStyleLoaded {
                 override fun onStyleLoaded(style: Style) {
                     mapStyleReady = true
@@ -494,6 +509,8 @@ class MainActivity : Activity() {
                 val headingAlpha = (1.0 - kotlin.math.exp(-dt / 0.28f)).toFloat()
                 navigationDisplayBearing =
                     (navigationDisplayBearing + headingDelta * headingAlpha + 360f) % 360f
+
+                if (!navigationFollowEnabled) return@addUpdateListener
 
                 val camera = map.cameraPosition
                 map.moveCamera(
