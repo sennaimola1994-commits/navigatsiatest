@@ -57,6 +57,12 @@ class MainActivity : Activity() {
     private var lastHeading = 0f
     private var lastCameraUpdateMs = 0L
     private var markerAnimator: ValueAnimator? = null
+    private var latestNavigationFix: Location? = null
+    private var navigationDisplayLatitude = 0.0
+    private var navigationDisplayLongitude = 0.0
+    private var navigationDisplayBearing = 0f
+    private var lastNavigationFrameMs = 0L
+    private var lastGpsReceivedElapsedMs = 0L
     private val locationPermissionRequest = 4102
 
     private val gpsListener = object : LocationListener {
@@ -350,7 +356,8 @@ class MainActivity : Activity() {
     private fun showMyLocation(rawLocation: Location) {
         val map = truckMap ?: return
 
-        // Smooth noisy GPS fixes, but never hide a valid location update.
+        // Filter GPS noise lightly. The render loop below, not the GPS callback,
+        // is responsible for moving the camera on every display frame.
         val previous = smoothedLocation
         val filtered = Location(rawLocation)
         if (previous != null) {
@@ -369,7 +376,6 @@ class MainActivity : Activity() {
             }
         }
 
-        // Determine the vehicle's course. Ignore unstable bearing while nearly stopped.
         var targetHeading = lastHeading
         if (filtered.hasBearing() && filtered.hasSpeed() && filtered.speed >= 1.2f) {
             targetHeading = filtered.bearing
@@ -379,19 +385,17 @@ class MainActivity : Activity() {
         targetHeading = (targetHeading + 360f) % 360f
 
         smoothedLocation = filtered
+        latestNavigationFix = Location(filtered)
         lastKnownLocation = filtered
+        lastGpsReceivedElapsedMs = SystemClock.elapsedRealtime()
         locationArrowView?.visibility = View.VISIBLE
-
-        val target = LatLng(filtered.latitude, filtered.longitude)
-        val currentCamera = map.cameraPosition
-        val currentTarget = currentCamera.target
-        val currentBearing = currentCamera.bearing.toFloat()
-
-        // Navigation mode: the map faces the direction of travel. The arrow remains
-        // fixed and points straight up on screen, independent of map rotation.
         locationArrowView?.rotation = 0f
 
-        if (lastCameraUpdateMs == 0L || currentTarget == null) {
+        val target = LatLng(filtered.latitude, filtered.longitude)
+        if (lastCameraUpdateMs == 0L || map.cameraPosition.target == null) {
+            navigationDisplayLatitude = target.latitude
+            navigationDisplayLongitude = target.longitude
+            navigationDisplayBearing = targetHeading
             map.moveCamera(
                 org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(
                     CameraPosition.Builder()
@@ -402,60 +406,76 @@ class MainActivity : Activity() {
                         .build()
                 )
             )
-        } else {
-            // Animate both geographic position and map bearing in the same frame.
-            // This keeps the map aligned with the arrow's forward direction.
-            markerAnimator?.cancel()
-            val from = currentTarget
-            val startBearing = currentBearing
-            val bearingDelta = ((targetHeading - startBearing + 540f) % 360f) - 180f
-            val fromLocation = Location("").apply {
-                latitude = from.latitude
-                longitude = from.longitude
-            }
-            val toLocation = Location("").apply {
-                latitude = target.latitude
-                longitude = target.longitude
-            }
-            val distance = fromLocation.distanceTo(toLocation)
-            val speed = if (filtered.hasSpeed()) filtered.speed.coerceAtLeast(2f) else 8f
-            val duration = (distance / speed * 1000f).toLong().coerceIn(650L, 1400L)
-            val zoom = currentCamera.zoom
-            val tilt = 45.0
-
-            markerAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-                this.duration = duration
-                interpolator = LinearInterpolator()
-                addUpdateListener { animation ->
-                    val t = animation.animatedValue as Float
-                    val movingPoint = LatLng(
-                        from.latitude + (target.latitude - from.latitude) * t,
-                        from.longitude + (target.longitude - from.longitude) * t
-                    )
-                    val bearing = (startBearing + bearingDelta * t + 360f) % 360f
-                    map.moveCamera(
-                        org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(
-                            CameraPosition.Builder()
-                                .target(movingPoint)
-                                .zoom(zoom)
-                                .bearing(bearing.toDouble())
-                                .tilt(tilt)
-                                .build()
-                        )
-                    )
-                }
-                start()
-            }
+            lastNavigationFrameMs = SystemClock.elapsedRealtime()
         }
 
         lastHeading = targetHeading
         lastCameraUpdateMs = SystemClock.elapsedRealtime()
+        startNavigationFrameLoop()
 
         val accuracy = if (filtered.hasAccuracy()) "±${filtered.accuracy.toInt()} м" else "GPS"
         val coordinates = String.format(Locale.US, "%.5f, %.5f", filtered.latitude, filtered.longitude)
         locationInfo?.text = "GPS  •  $accuracy\\n$coordinates"
         locationInfo?.contentDescription =
             "Ваше местоположение: $coordinates. Точность: $accuracy"
+    }
+
+    private fun startNavigationFrameLoop() {
+        if (markerAnimator?.isStarted == true) return
+
+        markerAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 16L
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.RESTART
+            addUpdateListener {
+                val map = truckMap ?: return@addUpdateListener
+                val fix = latestNavigationFix ?: return@addUpdateListener
+                val now = SystemClock.elapsedRealtime()
+                val dt = ((now - lastNavigationFrameMs).coerceIn(1L, 50L)).toFloat() / 1000f
+                lastNavigationFrameMs = now
+
+                // Predict only a short distance between GPS fixes. This prevents
+                // the camera from stopping for a visible beat between 1 Hz updates.
+                val fixAge = ((now - lastGpsReceivedElapsedMs).coerceAtLeast(0L) / 1000f)
+                    .coerceAtMost(0.9f)
+                val speed = if (fix.hasSpeed()) fix.speed.coerceIn(0f, 45f) else 0f
+                val bearing = if (fix.hasBearing() && speed >= 1.2f) fix.bearing else navigationDisplayBearing
+                val travelMeters = speed * fixAge
+                val bearingRadians = Math.toRadians(bearing.toDouble())
+                val latitudeRadians = Math.toRadians(fix.latitude)
+                val predictedLatitude = fix.latitude +
+                    (travelMeters * kotlin.math.cos(bearingRadians) / 111_111.0)
+                val longitudeScale = (111_111.0 * kotlin.math.cos(latitudeRadians))
+                    .coerceAtLeast(1.0)
+                val predictedLongitude = fix.longitude +
+                    (travelMeters * kotlin.math.sin(bearingRadians) / longitudeScale)
+
+                // Time-based exponential smoothing is independent of GPS callback rate.
+                val positionAlpha = (1.0 - kotlin.math.exp(-dt / 0.22f)).toFloat()
+                navigationDisplayLatitude +=
+                    (predictedLatitude - navigationDisplayLatitude) * positionAlpha
+                navigationDisplayLongitude +=
+                    (predictedLongitude - navigationDisplayLongitude) * positionAlpha
+
+                val headingDelta = ((bearing - navigationDisplayBearing + 540f) % 360f) - 180f
+                val headingAlpha = (1.0 - kotlin.math.exp(-dt / 0.28f)).toFloat()
+                navigationDisplayBearing =
+                    (navigationDisplayBearing + headingDelta * headingAlpha + 360f) % 360f
+
+                val camera = map.cameraPosition
+                map.moveCamera(
+                    org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(
+                        CameraPosition.Builder()
+                            .target(LatLng(navigationDisplayLatitude, navigationDisplayLongitude))
+                            .zoom(camera.zoom)
+                            .bearing(navigationDisplayBearing.toDouble())
+                            .tilt(45.0)
+                            .build()
+                    )
+                )
+            }
+            start()
+        }
     }
 
     private fun createLocationArrow(): Bitmap {
