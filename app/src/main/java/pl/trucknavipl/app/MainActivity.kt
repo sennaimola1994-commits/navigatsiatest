@@ -19,6 +19,7 @@ import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.MapLibreMap
 
 class MainActivity : Activity() {
     private val bg = Color.rgb(7, 15, 25)
@@ -30,6 +31,9 @@ class MainActivity : Activity() {
     private val stroke = Color.rgb(43, 64, 82)
     private lateinit var root: FrameLayout
     private lateinit var mapView: MapView
+    private var truckMap: MapLibreMap? = null
+    private var mapStyleLoaded = false
+    private var mapPickerCoordinates: TextView? = null
     private var selectedPoint = LatLng(52.2297, 21.0122)
     private var driverLogin = ""
     private var driverName = ""
@@ -47,9 +51,25 @@ class MainActivity : Activity() {
         root = FrameLayout(this).apply { setBackgroundColor(bg) }
         mapView = MapView(this)
         mapView.onCreate(savedInstanceState)
+        mapView.isClickable = true
+        mapView.isFocusable = true
         mapView.getMapAsync { map ->
-            map.setStyle("https://tiles.openfreemap.org/styles/liberty")
-            map.cameraPosition = CameraPosition.Builder().target(LatLng(52.0, 19.2)).zoom(5.5).build()
+            truckMap = map
+            // Keep every native map gesture explicitly enabled: one-finger pan,
+            // pinch zoom, rotation and tilt. Do not put the map inside a ScrollView.
+            map.uiSettings.isScrollGesturesEnabled = true
+            map.uiSettings.isZoomGesturesEnabled = true
+            map.uiSettings.isRotateGesturesEnabled = true
+            map.uiSettings.isTiltGesturesEnabled = true
+            map.uiSettings.isDoubleTapGesturesEnabled = true
+            map.uiSettings.isQuickZoomGesturesEnabled = true
+            map.setStyle("https://tiles.openfreemap.org/styles/liberty") {
+                if (!mapStyleLoaded) {
+                    map.cameraPosition = CameraPosition.Builder()
+                        .target(LatLng(52.0, 19.2)).zoom(5.5).build()
+                    mapStyleLoaded = true
+                }
+            }
         }
         loadData()
         val prefs = getPreferences(0)
@@ -187,10 +207,32 @@ class MainActivity : Activity() {
         val frame = FrameLayout(this)
         frame.addView(mapView, FrameLayout.LayoutParams(-1, -1))
         root.addView(frame, FrameLayout.LayoutParams(-1, -1))
+        mapView.isClickable = true
+        mapView.isFocusable = true
+        mapView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         mapView.getMapAsync { map ->
-            map.setStyle("https://tiles.openfreemap.org/styles/liberty")
-            map.cameraPosition = CameraPosition.Builder().target(selectedPoint).zoom(12.0).build()
-            map.addOnMapClickListener { point -> selectedPoint = point; toast("Точка выбрана"); true }
+            truckMap = map
+            map.uiSettings.isScrollGesturesEnabled = true
+            map.uiSettings.isZoomGesturesEnabled = true
+            map.uiSettings.isRotateGesturesEnabled = true
+            map.uiSettings.isTiltGesturesEnabled = true
+            map.uiSettings.isDoubleTapGesturesEnabled = true
+            map.uiSettings.isQuickZoomGesturesEnabled = true
+            // The style is loaded once in onCreate. Re-setting it on every screen
+            // switch interrupts gestures and can make panning appear unresponsive.
+            map.cameraPosition = CameraPosition.Builder().target(selectedPoint).zoom(13.0).build()
+            map.addOnMapClickListener { point ->
+                selectedPoint = point
+                mapPickerCoordinates?.text = "%.5f, %.5f".format(point.latitude, point.longitude)
+                true
+            }
+            map.addOnCameraMoveListener {
+                val center = map.cameraPosition.target
+                if (center != null) {
+                    selectedPoint = center
+                    mapPickerCoordinates?.text = "%.5f, %.5f".format(center.latitude, center.longitude)
+                }
+            }
         }
         val top = row().apply { background = cardBg(panel, 16); setPadding(dp(12), dp(10), dp(12), dp(10)) }
         top.addView(textButton("‹").apply { setOnClickListener { showRouteMenu() } })
@@ -198,7 +240,8 @@ class MainActivity : Activity() {
         root.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { setMargins(dp(12), dp(12), dp(12), 0) })
         val bottom = col().apply { background = cardBg(panel, 18); setPadding(dp(14), dp(12), dp(14), dp(12)) }
         bottom.addView(txt("Коснитесь карты, чтобы выбрать точку", 13f, muted))
-        bottom.addView(txt("%.5f, %.5f".format(selectedPoint.latitude, selectedPoint.longitude), 14f, white, true))
+        mapPickerCoordinates = txt("%.5f, %.5f".format(selectedPoint.latitude, selectedPoint.longitude), 14f, white, true)
+        bottom.addView(mapPickerCoordinates)
         bottom.addView(primary("Подтвердить точку") {
             showAddressResult("%.6f, %.6f".format(selectedPoint.latitude, selectedPoint.longitude))
         })
@@ -340,7 +383,13 @@ class MainActivity : Activity() {
         root.removeAllViews()
         (mapView.parent as? ViewGroup)?.removeView(mapView)
         val scroll = ScrollView(this).apply { isFillViewport = true; setBackgroundColor(bg); setPadding(dp(14), dp(12), dp(14), dp(24)) }
-        scroll.addView(content, ScrollView.LayoutParams(-1, -2))
+        // On tablets keep forms and cards at a comfortable reading width and center
+        // them instead of stretching controls across the entire display.
+        val tablet = resources.configuration.smallestScreenWidthDp >= 600
+        val contentWidth = if (tablet) dp(720).coerceAtMost(resources.displayMetrics.widthPixels - dp(48)) else -1
+        val contentFrame = FrameLayout(this)
+        contentFrame.addView(content, FrameLayout.LayoutParams(contentWidth, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        scroll.addView(contentFrame, ScrollView.LayoutParams(-1, -2))
         root.addView(scroll, FrameLayout.LayoutParams(-1, -1))
     }
 
