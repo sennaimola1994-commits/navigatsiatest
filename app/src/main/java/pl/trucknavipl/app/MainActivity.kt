@@ -182,9 +182,9 @@ class MainActivity : Activity() {
     private fun showCoordinates() {
         val b = page("GPS-координаты", "Введите широту и долготу")
         val lat = field(b, "Широта (Latitude)", "")
-        lat.inputType = InputType.TYPE_CLASS_NUMBER or InputType.NUMBER_FLAG_DECIMAL or InputType.NUMBER_FLAG_SIGNED
+        lat.inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
         val lon = field(b, "Долгота (Longitude)", "")
-        lon.inputType = InputType.TYPE_CLASS_NUMBER or InputType.NUMBER_FLAG_DECIMAL or InputType.NUMBER_FLAG_SIGNED
+        lon.inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
         b.addView(secondary("Вставить из буфера обмена") {
             val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
             val value = if (cm.hasPrimaryClip()) cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty() else ""
@@ -251,7 +251,7 @@ class MainActivity : Activity() {
         val b = page("База предприятий", "Адреса, фотографии и отзывы сообщества водителей")
         val search = EditText(this).apply {
             hint = "Название фирмы или адрес"; setTextColor(white); setHintTextColor(muted)
-            textSize = 15f; singleLine = true; setPadding(dp(13), dp(11), dp(13), dp(11)); background = cardBg(panel2, 13)
+            textSize = 15f; setSingleLine(true); setPadding(dp(13), dp(11), dp(13), dp(11)); background = cardBg(panel2, 13)
         }
         b.addView(search, match())
         val results = col()
@@ -388,7 +388,7 @@ class MainActivity : Activity() {
         val contentWidth = if (tablet) dp(720).coerceAtMost(resources.displayMetrics.widthPixels - dp(48)) else -1
         val contentFrame = FrameLayout(this)
         contentFrame.addView(content, FrameLayout.LayoutParams(contentWidth, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
-        scroll.addView(contentFrame, ScrollView.LayoutParams(-1, -2))
+        scroll.addView(contentFrame, ViewGroup.LayoutParams(-1, -2))
         root.addView(scroll, FrameLayout.LayoutParams(-1, -1))
     }
 
