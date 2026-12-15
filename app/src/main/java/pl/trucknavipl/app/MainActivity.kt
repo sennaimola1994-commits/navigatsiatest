@@ -52,18 +52,18 @@ import org.maplibre.android.annotations.IconFactory
 
 class MainActivity : Activity() {
 
-    // TRUCK NAVI minimal premium palette: graphite surfaces and restrained electric blue.
-    private val backgroundColor = Color.rgb(7, 10, 16)
-    private val panelColor = Color.rgb(15, 21, 32)
-    private val accentColor = Color.rgb(20, 105, 255)
-    private val mutedColor = Color.rgb(151, 164, 183)
+    // TRUCK NAVI graphite and warm-gold premium design system.
+    private val backgroundColor = Color.rgb(17, 19, 23)
+    private val panelColor = Color.rgb(34, 37, 43)
+    private val accentColor = Color.rgb(232, 185, 62)
+    private val mutedColor = Color.rgb(174, 177, 183)
     private val bg = backgroundColor
     private val panel = panelColor
-    private val panel2 = Color.rgb(20, 28, 42)
+    private val panel2 = Color.rgb(47, 50, 56)
     private val accent = accentColor
-    private val white = Color.rgb(245, 248, 253)
+    private val white = Color.rgb(246, 246, 243)
     private val muted = mutedColor
-    private val stroke = Color.rgb(39, 51, 70)
+    private val stroke = Color.rgb(69, 72, 78)
 
     private lateinit var mapView: MapView
     private lateinit var root: FrameLayout
@@ -148,7 +148,8 @@ class MainActivity : Activity() {
         )
 
         // Responsive layout: tablets use compact horizontal navigation bars.
-        val tabletLayout = resources.configuration.smallestScreenWidthDp >= 600
+        val tabletLayout = resources.configuration.smallestScreenWidthDp >= 600 ||
+            resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
 
         val topPanel = LinearLayout(this).apply {
             orientation = if (tabletLayout) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
@@ -174,7 +175,7 @@ class MainActivity : Activity() {
         val lanes = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = rounded(Color.rgb(20, 48, 70), 12)
+            background = rounded(Color.rgb(48, 52, 59), 12)
             setPadding(dp(6), dp(if (tabletLayout) 3 else 7), dp(6), dp(if (tabletLayout) 3 else 7))
         }
         lanes.addView(lane("↖", "A2"))
@@ -185,7 +186,7 @@ class MainActivity : Activity() {
         val speedCard = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            background = rounded(Color.rgb(20, 48, 70), 12)
+            background = rounded(Color.rgb(48, 52, 59), 12)
             setPadding(dp(10), dp(3), dp(10), dp(3))
         }
         val currentSpeed = LinearLayout(this).apply {
@@ -264,7 +265,7 @@ class MainActivity : Activity() {
             bottomPanel.addView(routeInfo)
         }
 
-        val separator = View(this).apply { setBackgroundColor(Color.rgb(39, 63, 83)) }
+        val separator = View(this).apply { setBackgroundColor(Color.rgb(75, 78, 84)) }
         bottomPanel.addView(separator, if (tabletLayout)
             LinearLayout.LayoutParams(dp(1), dp(54)).apply { setMargins(dp(10), 0, dp(10), 0) }
         else LinearLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(1)))
@@ -300,7 +301,7 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
             setPadding(dp(12), dp(9), dp(12), dp(9))
-            background = rounded(Color.rgb(10, 29, 46), 12)
+            background = rounded(Color.rgb(31, 34, 39), 12)
             elevation = dp(7).toFloat()
             isClickable = true
             isFocusable = true
@@ -846,7 +847,7 @@ class MainActivity : Activity() {
     }
     private fun note(value: String) = txt(value, 11f, muted).apply { setPadding(dp(2), dp(8), dp(2), dp(8)) }
     private fun primary(value: String, click: () -> Unit) = Button(this).apply {
-        text = value; isAllCaps = false; textSize = 14f; setTextColor(Color.rgb(3, 24, 31))
+        text = value; isAllCaps = false; textSize = 14f; setTextColor(Color.rgb(28, 25, 16))
         background = cardBg(accent, 13); setOnClickListener { click() }
         layoutParams = match().apply { topMargin = dp(12); bottomMargin = dp(5) }
     }
@@ -1174,7 +1175,7 @@ class MainActivity : Activity() {
         }
         val facePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(0f, size * 0.08f, size.toFloat(), size.toFloat(),
-                intArrayOf(Color.rgb(178, 246, 255), Color.rgb(0, 158, 255), Color.rgb(0, 91, 210)),
+                intArrayOf(Color.rgb(255, 229, 153), Color.rgb(239, 190, 64), Color.rgb(183, 128, 24)),
                 null, Shader.TileMode.CLAMP)
         }
         canvas.drawPath(face, facePaint)
@@ -1185,7 +1186,7 @@ class MainActivity : Activity() {
             close()
         }
         canvas.drawPath(facet, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(105, 225, 250, 255)
+            color = Color.argb(105, 255, 239, 196)
         })
         canvas.drawPath(face, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
@@ -1277,7 +1278,7 @@ class MainActivity : Activity() {
             setPadding(dp(20), 0, dp(18), 0)
             background = GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.rgb(12, 91, 231), Color.rgb(18, 111, 255))
+                intArrayOf(Color.rgb(190, 143, 39), Color.rgb(239, 193, 72))
             ).apply { cornerRadius = dp(17).toFloat() }
             isClickable = true
             isFocusable = true
@@ -1336,7 +1337,7 @@ class MainActivity : Activity() {
             text = "TRUCK NAVI  •  ВАША НАВИГАЦИЯ"
             textSize = 10f
             letterSpacing = 0.12f
-            setTextColor(Color.rgb(104, 119, 140))
+            setTextColor(Color.rgb(139, 142, 148))
             gravity = Gravity.CENTER
         }, LinearLayout.LayoutParams(-1, dp(32)))
         menuRoot.addView(secondary("Выйти из приложения") { dialog.dismiss(); confirmExitApplication() },
@@ -1406,7 +1407,7 @@ class MainActivity : Activity() {
             setTextColor(accentColor)
             gravity = Gravity.CENTER
             background = GradientDrawable().apply {
-                setColor(Color.rgb(13, 35, 67))
+                setColor(Color.rgb(57, 55, 47))
                 cornerRadius = dp(12).toFloat()
             }
         }
@@ -1435,7 +1436,7 @@ class MainActivity : Activity() {
         tile.addView(TextView(this).apply {
             text = "›"
             textSize = 25f
-            setTextColor(Color.rgb(102, 127, 163))
+            setTextColor(Color.rgb(171, 151, 103))
             gravity = Gravity.CENTER
         }, LinearLayout.LayoutParams(dp(20), dp(46)))
         return tile
@@ -1496,7 +1497,7 @@ class MainActivity : Activity() {
         GradientDrawable().apply {
             setColor(color)
             cornerRadius = dp(radius).toFloat()
-            setStroke(dp(1), Color.rgb(34, 65, 88))
+            setStroke(dp(1), Color.rgb(75, 72, 61))
         }
 
     private fun weightParams() =
