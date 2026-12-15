@@ -100,6 +100,8 @@ class MainActivity : Activity() {
     private var navigationFollowEnabled = true
     // Remember which screen opened the directory so Back returns to that parent.
     private var directoryOpenedFromMainMenu = false
+    // Explicit screen history callback: Android Back follows the same parent path as the visible back arrow.
+    private var currentBackAction: (() -> Unit)? = null
     private val locationPermissionRequest = 4102
 
     private val gpsListener = object : LocationListener {
@@ -392,19 +394,13 @@ class MainActivity : Activity() {
             map.addOnCameraMoveStartedListener { reason ->
                 if (reason == org.maplibre.android.maps.MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
                     navigationFollowEnabled = false
-                    // Switch from the centered navigation overlay to a map-anchored
-                    // marker so the real GPS position stays visible while panning/zooming.
-                    locationArrowView?.visibility = View.INVISIBLE
-                    latestNavigationFix?.let { fix ->
-                        if (gpsMarker == null) {
-                            gpsMarker = map.addMarker(
-                                MarkerOptions()
-                                    .position(LatLng(fix.latitude, fix.longitude))
-                                    .icon(IconFactory.getInstance(this@MainActivity).fromBitmap(createRotatedLocationArrow(lastHeading)))
-                            )
-                        }
-                    }
                 }
+            }
+            map.addOnCameraMoveListener {
+                // Keep the GPS arrow as a screen-space view and project the real
+                // coordinate into the current map viewport. This avoids bitmap
+                // marker rotation/offset errors during pinch zoom and map gestures.
+                latestNavigationFix?.let { updateLocationArrowPosition(map, it) }
             }
             map.setStyle("https://tiles.openfreemap.org/styles/liberty", object : Style.OnStyleLoaded {
                 override fun onStyleLoaded(style: Style) {
@@ -783,6 +779,7 @@ class MainActivity : Activity() {
 
     // Every menu page receives its own parent-navigation action.
     private fun page(title: String, subtitle: String, showBack: Boolean = true, onBack: () -> Unit): LinearLayout {
+        currentBackAction = onBack
         val b = col()
         val head = row().apply { gravity = Gravity.CENTER_VERTICAL }
         if (showBack) head.addView(textButton("‹").apply { contentDescription = "Назад"; setOnClickListener { onBack() } })
@@ -872,12 +869,18 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         if (!getPreferences(0).getBoolean("truck_profile_configured", false)) {
             showTruckProfile(firstSetup = true)
+            return
+        }
+        val back = currentBackAction
+        if (back != null) {
+            back.invoke()
         } else {
             super.onBackPressed()
         }
     }
 
     private fun showHome() {
+        currentBackAction = null
         root.removeAllViews()
         (mapView.parent as? ViewGroup)?.removeView(mapView)
         homeContent.addView(mapView, 0, FrameLayout.LayoutParams(-1, -1))
@@ -1018,24 +1021,13 @@ class MainActivity : Activity() {
         latestNavigationFix = Location(filtered)
         lastKnownLocation = filtered
         lastGpsReceivedElapsedMs = SystemClock.elapsedRealtime()
-        locationArrowView?.visibility = if (navigationFollowEnabled) View.VISIBLE else View.INVISIBLE
+        locationArrowView?.visibility = View.VISIBLE
         locationArrowView?.rotation = 0f
 
         val target = LatLng(filtered.latitude, filtered.longitude)
-        if (navigationFollowEnabled) {
-            gpsMarker?.let { map.removeMarker(it) }
-            gpsMarker = null
-        } else {
-            val icon = IconFactory.getInstance(this).fromBitmap(createRotatedLocationArrow(targetHeading))
-            val marker = gpsMarker
-            if (marker == null) {
-                gpsMarker = map.addMarker(MarkerOptions().position(target).icon(icon))
-            } else {
-                marker.position = target
-                marker.icon = icon
-                map.updateMarker(marker)
-            }
-        }
+        gpsMarker?.let { map.removeMarker(it) }
+        gpsMarker = null
+        updateLocationArrowPosition(map, filtered)
         if (lastCameraUpdateMs == 0L || map.cameraPosition.target == null) {
             navigationDisplayLatitude = target.latitude
             navigationDisplayLongitude = target.longitude
@@ -1062,6 +1054,27 @@ class MainActivity : Activity() {
         locationInfo?.text = "GPS  •  $accuracyLabel\\n$coordinates"
         locationInfo?.contentDescription =
             "Ваше местоположение: $coordinates. Точность: $accuracyLabel"
+    }
+
+    private fun updateLocationArrowPosition(map: org.maplibre.android.maps.MapLibreMap, fix: Location) {
+        val arrow = locationArrowView ?: return
+        if (arrow.parent !== homeContent) return
+        val point = map.projection.toScreenLocation(LatLng(fix.latitude, fix.longitude))
+        val width = mapView.width
+        val height = mapView.height
+        val half = dp(32)
+        val visible = point.x >= -half && point.x <= width + half &&
+            point.y >= -half && point.y <= height + half
+        arrow.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+        if (!visible) return
+        val params = arrow.layoutParams as? FrameLayout.LayoutParams ?: return
+        params.gravity = Gravity.TOP or Gravity.LEFT
+        params.leftMargin = point.x - half
+        params.topMargin = point.y - half
+        arrow.layoutParams = params
+        // The navigation camera remains north-up relative to the vehicle heading;
+        // never rotate the arrow bitmap itself during map zoom/pan gestures.
+        arrow.rotation = 0f
     }
 
     private fun startNavigationFrameLoop() {
@@ -1309,6 +1322,8 @@ class MainActivity : Activity() {
             setTextColor(Color.rgb(104, 119, 140))
             gravity = Gravity.CENTER
         }, LinearLayout.LayoutParams(-1, dp(32)))
+        menuRoot.addView(secondary("Выйти из приложения") { dialog.dismiss(); confirmExitApplication() },
+            LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(8) })
 
         dialog.setContentView(menuRoot)
         dialog.setCancelable(true)
@@ -1326,13 +1341,23 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun confirmExitApplication() {
+        AlertDialog.Builder(this)
+            .setTitle("Выйти из TRUCK NAVI?")
+            .setMessage("Приложение будет закрыто.")
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Выйти") { _, _ -> finishAffinity() }
+            .show()
+    }
+
     private fun showSettingsDialog() {
         AlertDialog.Builder(this)
             .setTitle("Настройки")
             .setItems(arrayOf("Звуковые уведомления", "Язык приложения")) { _, which ->
                 showComingSoon(if (which == 0) "Звуковые уведомления" else "Язык приложения")
             }
-            .setNegativeButton("Назад", null)
+            .setNegativeButton("Назад") { _, _ -> showMainMenu() }
+            .setOnCancelListener { showMainMenu() }
             .show()
     }
 
