@@ -455,9 +455,95 @@ class MainActivity : Activity() {
         option(b, "⌖", "Ввести адрес", "Страна, индекс, город, улица, номер дома") { showAddress() }
         option(b, "◎", "GPS-координаты", "Широта и долгота") { showCoordinates() }
         option(b, "▧", "Выбрать на карте", "Перемещайте карту и коснитесь нужного места") { showMapPicker() }
+        option(b, "🚛", "Профиль грузовика", "Габариты, масса, тип груза и ADR") { showTruckProfile() }
         option(b, "▦", "База предприятий", "Поиск фирм и отзывы водителей") { showDirectory(fromMainMenu = false) }
         b.addView(secondary("Назад к карте") { showHome() })
         showPage(b)
+    }
+
+    private fun showTruckProfile() {
+        val prefs = getPreferences(0)
+        val b = page("Профиль грузовика", "Параметры транспорта для расчёта грузового маршрута") { showRouteMenu() }
+
+        val hero = col().apply {
+            background = cardBg(panel, 18)
+            setPadding(dp(18), dp(18), dp(18), dp(18))
+        }
+        hero.addView(txt("🚛", 42f, white, true))
+        hero.addView(txt("МОЙ ТРАНСПОРТ", 11f, accent, true).apply { setPadding(0, dp(8), 0, dp(4)) })
+        hero.addView(txt("Настройте характеристики автомобиля", 16f, white, true))
+        hero.addView(txt("Эти данные помогут учитывать ограничения для грузовых автомобилей.", 12f, muted).apply { setPadding(0, dp(5), 0, 0) })
+        b.addView(hero, match().apply { bottomMargin = dp(14) })
+
+        b.addView(txt("ТРАНСПОРТ", 12f, accent, true).apply { setPadding(dp(2), dp(8), 0, dp(5)) })
+        truckProfileChoice(b, "Тип транспортного средства", "truck_type",
+            listOf("Тягач + полуприцеп", "Одиночный грузовик", "Грузовой фургон", "Автопоезд", "Малотоннажный грузовик"),
+            "Тягач + полуприцеп")
+        truckProfileChoice(b, "Максимальная разрешённая масса автопоезда", "truck_mass",
+            listOf("3,5 т", "7,5 т", "12 т", "18 т", "26 т", "32 т", "40 т", "44 т", "Другое"),
+            "40 т")
+        truckProfileChoice(b, "Длина прицепа / полуприцепа", "trailer_length",
+            listOf("Нет прицепа", "7,2 м", "8,0 м", "10,0 м", "12,0 м", "13,6 м", "15,0 м", "16,5 м", "18,75 м", "Другое"),
+            "13,6 м")
+        truckProfileChoice(b, "Высота транспортного средства", "truck_height",
+            listOf("До 3,0 м", "3,0–3,5 м", "3,5–4,0 м", "4,0 м", "Другая"),
+            "4,0 м")
+        truckProfileChoice(b, "Ширина транспортного средства", "truck_width",
+            listOf("До 2,3 м", "2,3–2,5 м", "2,5–2,55 м", "2,55 м", "Другая"),
+            "2,55 м")
+
+        b.addView(txt("ТИП ГРУЗА", 12f, accent, true).apply { setPadding(dp(2), dp(16), 0, dp(5)) })
+        truckProfileChoice(b, "Основной тип груза", "cargo_type",
+            listOf("Генеральный груз", "Рефрижераторный", "Замороженные продукты", "Контейнер", "Цистерна", "Насыпной груз", "Негабаритный груз", "Автомобили", "Смешанный груз"),
+            "Генеральный груз")
+
+        b.addView(txt("ОПАСНЫЕ ГРУЗЫ", 12f, accent, true).apply { setPadding(dp(2), dp(16), 0, dp(5)) })
+        truckProfileChoice(b, "Допуск ADR", "truck_adr",
+            listOf("Нет ADR", "Есть ADR"),
+            "Нет ADR")
+        truckProfileChoice(b, "Класс ADR", "truck_adr_class",
+            listOf("Не применяется", "Класс 1 — взрывчатые вещества", "Класс 2 — газы", "Класс 3 — легковоспламеняющиеся жидкости", "Класс 4 — легковоспламеняющиеся твёрдые вещества", "Класс 5 — окисляющие вещества", "Класс 6 — токсичные и инфекционные вещества", "Класс 7 — радиоактивные материалы", "Класс 8 — коррозионные вещества", "Класс 9 — прочие опасные вещества"),
+            "Не применяется")
+
+        b.addView(note("Профиль сохраняется на этом устройстве. При построении маршрута приложение должно учитывать эти характеристики вместе с дорожными ограничениями. Выбор профиля сам по себе ещё не подтверждает наличие допуска ADR или фактические документы на груз."))
+        b.addView(secondary("Назад к маршруту") { showRouteMenu() })
+        showPage(b)
+    }
+
+    private fun truckProfileChoice(
+        parent: LinearLayout,
+        title: String,
+        key: String,
+        choices: List<String>,
+        defaultValue: String
+    ) {
+        val prefs = getPreferences(0)
+        parent.addView(txt(title, 12f, muted, true).apply { setPadding(dp(2), dp(8), 0, dp(5)) })
+        val value = txt(prefs.getString(key, defaultValue) ?: defaultValue, 15f, white, true)
+        val selector = row().apply {
+            background = cardBg(panel2, 12)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), dp(14), dp(12), dp(14))
+            isClickable = true
+            isFocusable = true
+        }
+        selector.addView(value, weight())
+        selector.addView(txt("⌄", 21f, accent, true))
+        selector.setOnClickListener {
+            val current = value.text.toString()
+            val selected = choices.indexOf(current).coerceAtLeast(0)
+            android.app.AlertDialog.Builder(this)
+                .setTitle(title)
+                .setSingleChoiceItems(choices.toTypedArray(), selected) { dialog, which ->
+                    val chosen = choices[which]
+                    value.text = chosen
+                    prefs.edit().putString(key, chosen).apply()
+                    dialog.dismiss()
+                }
+                .setNegativeButton("Отмена", null)
+                .show()
+        }
+        parent.addView(selector, match().apply { bottomMargin = dp(5) })
     }
 
     private fun showAddress() {
