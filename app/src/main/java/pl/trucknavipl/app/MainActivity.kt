@@ -98,6 +98,8 @@ class MainActivity : Activity() {
     private var lastGpsReceivedElapsedMs = 0L
     // User gestures temporarily take control from the GPS follow camera.
     private var navigationFollowEnabled = true
+    // Remember which screen opened the directory so Back returns to that parent.
+    private var directoryOpenedFromMainMenu = false
     private val locationPermissionRequest = 4102
 
     private val gpsListener = object : LocationListener {
@@ -380,6 +382,9 @@ class MainActivity : Activity() {
 
         mapView.getMapAsync { map ->
             truckMap = map
+            // Pinch zoom remains enabled, but two-finger twist must not rotate the map
+            // and make the driver's position arrow appear to turn sideways.
+            map.uiSettings.isRotateGesturesEnabled = false
             map.addOnCameraMoveStartedListener { reason ->
                 if (reason == org.maplibre.android.maps.MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
                     navigationFollowEnabled = false
@@ -450,7 +455,7 @@ class MainActivity : Activity() {
         option(b, "⌖", "Ввести адрес", "Страна, индекс, город, улица, номер дома") { showAddress() }
         option(b, "◎", "GPS-координаты", "Широта и долгота") { showCoordinates() }
         option(b, "▧", "Выбрать на карте", "Перемещайте карту и коснитесь нужного места") { showMapPicker() }
-        option(b, "▦", "База предприятий", "Поиск фирм и отзывы водителей") { showDirectory() }
+        option(b, "▦", "База предприятий", "Поиск фирм и отзывы водителей") { showDirectory(fromMainMenu = false) }
         b.addView(secondary("Назад к карте") { showHome() })
         showPage(b)
     }
@@ -519,7 +524,8 @@ class MainActivity : Activity() {
             truckMap = map
             map.uiSettings.isScrollGesturesEnabled = true
             map.uiSettings.isZoomGesturesEnabled = true
-            map.uiSettings.isRotateGesturesEnabled = true
+            // Keep the map north-up while allowing normal pinch zoom and panning.
+            map.uiSettings.isRotateGesturesEnabled = false
             map.uiSettings.isTiltGesturesEnabled = true
             map.uiSettings.isDoubleTapGesturesEnabled = true
             map.uiSettings.isQuickZoomGesturesEnabled = true
@@ -553,8 +559,11 @@ class MainActivity : Activity() {
         root.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(12), 0, dp(12), dp(12)) })
     }
 
-    private fun showDirectory() {
-        val b = page("База предприятий", "Адреса, фотографии и отзывы сообщества водителей") { showRouteMenu() }
+    private fun showDirectory(fromMainMenu: Boolean = false) {
+        directoryOpenedFromMainMenu = fromMainMenu
+        val b = page("База предприятий", "Адреса, фотографии и отзывы сообщества водителей") {
+            if (directoryOpenedFromMainMenu) showMainMenu() else showRouteMenu()
+        }
         val search = EditText(this).apply {
             hint = "Название фирмы или адрес"; setTextColor(white); setHintTextColor(muted)
             textSize = 15f; setSingleLine(true); setPadding(dp(13), dp(11), dp(13), dp(11)); background = cardBg(panel2, 13)
@@ -589,12 +598,14 @@ class MainActivity : Activity() {
         })
         refresh("")
         b.addView(primary("＋ Добавить предприятие") { showAddCompany("") })
-        b.addView(secondary("Назад к карте") { showHome() })
+        b.addView(secondary(if (directoryOpenedFromMainMenu) "Назад в меню" else "Назад к маршруту") {
+            if (directoryOpenedFromMainMenu) showMainMenu() else showRouteMenu()
+        })
         showPage(b)
     }
 
     private fun showCompany(c: Company) {
-        val b = page(c.name, c.address) { showDirectory() }
+        val b = page(c.name, c.address) { showDirectory(fromMainMenu = directoryOpenedFromMainMenu) }
         b.addView(info("Информация от водителей", c.note.ifBlank { "Пока нет заметок." }))
         val score = if (c.reviews.isEmpty()) "Пока нет оценок" else
             "★ %.1f · %d отзывов".format(c.reviews.map { it.rating }.average(), c.reviews.size)
@@ -615,7 +626,9 @@ class MainActivity : Activity() {
     }
 
     private fun showAddCompany(prefill: String) {
-        val b = page("Добавить предприятие", "Поделитесь полезным адресом с другими водителями") { showDirectory() }
+        val b = page("Добавить предприятие", "Поделитесь полезным адресом с другими водителями") {
+            showDirectory(fromMainMenu = directoryOpenedFromMainMenu)
+        }
         val name = field(b, "Название фирмы *", "")
         val address = field(b, "Подробный адрес *", prefill)
         val note = field(b, "Полезное сообщение о фирме", "")
@@ -631,7 +644,7 @@ class MainActivity : Activity() {
                 companies.add(c); saveData(); showCompany(c)
             }
         })
-        b.addView(secondary("Отмена") { showDirectory() })
+        b.addView(secondary("Отмена") { showDirectory(fromMainMenu = directoryOpenedFromMainMenu) })
         showPage(b)
     }
 
@@ -1155,7 +1168,7 @@ class MainActivity : Activity() {
             val tile = menuTile(item.first, item.second, item.third) {
                 dialog.dismiss()
                 when (item.second) {
-                    "База предприятий" -> showDirectory()
+                    "База предприятий" -> showDirectory(fromMainMenu = true)
                     "Настройки" -> showSettingsDialog()
                     else -> showComingSoon(item.second)
                 }
