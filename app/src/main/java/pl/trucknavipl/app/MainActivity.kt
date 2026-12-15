@@ -344,7 +344,7 @@ class MainActivity : Activity() {
                     // without waiting for the next GPS update.
                     locationArrowView?.visibility = View.VISIBLE
                     locationArrowView?.rotation = 0f
-                    gpsMarker?.isVisible = false
+                    gpsMarker?.setVisible(false)
 
                     val cameraPosition = CameraPosition.Builder()
                         .target(LatLng(location.latitude, location.longitude))
@@ -380,7 +380,7 @@ class MainActivity : Activity() {
                     // Switch from the centered navigation overlay to a map-anchored
                     // marker so the real GPS position stays visible while panning/zooming.
                     locationArrowView?.visibility = View.INVISIBLE
-                    gpsMarker?.isVisible = true
+                    gpsMarker?.setVisible(true)
                 }
             }
             map.setStyle("https://tiles.openfreemap.org/styles/liberty", object : Style.OnStyleLoaded {
@@ -878,8 +878,8 @@ class MainActivity : Activity() {
             )
         } else {
             marker.position = target
-            marker.rotation = targetHeading
-            marker.isVisible = !navigationFollowEnabled
+            marker.setRotation(targetHeading)
+            marker.setVisible(!navigationFollowEnabled)
         }
         if (lastCameraUpdateMs == 0L || map.cameraPosition.target == null) {
             navigationDisplayLatitude = target.latitude
