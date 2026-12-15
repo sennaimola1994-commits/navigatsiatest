@@ -344,7 +344,8 @@ class MainActivity : Activity() {
                     // without waiting for the next GPS update.
                     locationArrowView?.visibility = View.VISIBLE
                     locationArrowView?.rotation = 0f
-                    gpsMarker?.setVisible(false)
+                    gpsMarker?.let { map.removeMarker(it) }
+                    gpsMarker = null
 
                     val cameraPosition = CameraPosition.Builder()
                         .target(LatLng(location.latitude, location.longitude))
@@ -380,7 +381,15 @@ class MainActivity : Activity() {
                     // Switch from the centered navigation overlay to a map-anchored
                     // marker so the real GPS position stays visible while panning/zooming.
                     locationArrowView?.visibility = View.INVISIBLE
-                    gpsMarker?.setVisible(true)
+                    latestNavigationFix?.let { fix ->
+                        if (gpsMarker == null) {
+                            gpsMarker = map.addMarker(
+                                MarkerOptions()
+                                    .position(LatLng(fix.latitude, fix.longitude))
+                                    .icon(IconFactory.getInstance(this@MainActivity).fromBitmap(createRotatedLocationArrow(lastHeading)))
+                            )
+                        }
+                    }
                 }
             }
             map.setStyle("https://tiles.openfreemap.org/styles/liberty", object : Style.OnStyleLoaded {
@@ -867,19 +876,19 @@ class MainActivity : Activity() {
         locationArrowView?.rotation = 0f
 
         val target = LatLng(filtered.latitude, filtered.longitude)
-        val marker = gpsMarker
-        if (marker == null) {
-            gpsMarker = map.addMarker(
-                MarkerOptions()
-                    .position(target)
-                    .icon(IconFactory.getInstance(this).fromBitmap(createLocationArrow()))
-                    .rotation(targetHeading)
-                    .visible(!navigationFollowEnabled)
-            )
+        if (navigationFollowEnabled) {
+            gpsMarker?.let { map.removeMarker(it) }
+            gpsMarker = null
         } else {
-            marker.position = target
-            marker.setRotation(targetHeading)
-            marker.setVisible(!navigationFollowEnabled)
+            val icon = IconFactory.getInstance(this).fromBitmap(createRotatedLocationArrow(targetHeading))
+            val marker = gpsMarker
+            if (marker == null) {
+                gpsMarker = map.addMarker(MarkerOptions().position(target).icon(icon))
+            } else {
+                marker.position = target
+                marker.icon = icon
+                map.updateMarker(marker)
+            }
         }
         if (lastCameraUpdateMs == 0L || map.cameraPosition.target == null) {
             navigationDisplayLatitude = target.latitude
@@ -967,6 +976,16 @@ class MainActivity : Activity() {
             }
             start()
         }
+    }
+
+    private fun createRotatedLocationArrow(bearing: Float): Bitmap {
+        val source = createLocationArrow()
+        val rotated = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+        Canvas(rotated).apply {
+            rotate(bearing, source.width / 2f, source.height / 2f)
+            drawBitmap(source, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+        }
+        return rotated
     }
 
     private fun createLocationArrow(): Bitmap {
