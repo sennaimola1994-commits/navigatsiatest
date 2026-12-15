@@ -604,6 +604,7 @@ class MainActivity : Activity() {
     }
 
     private fun showMapPicker() {
+        currentBackAction = { showRouteMenu() }
         root.removeAllViews()
         (mapView.parent as? ViewGroup)?.removeView(mapView)
         val frame = FrameLayout(this)
@@ -1069,8 +1070,8 @@ class MainActivity : Activity() {
         if (!visible) return
         val params = arrow.layoutParams as? FrameLayout.LayoutParams ?: return
         params.gravity = Gravity.TOP or Gravity.LEFT
-        params.leftMargin = point.x - half
-        params.topMargin = point.y - half
+        params.leftMargin = (point.x - half).toInt()
+        params.topMargin = (point.y - half).toInt()
         arrow.layoutParams = params
         // The navigation camera remains north-up relative to the vehicle heading;
         // never rotate the arrow bitmap itself during map zoom/pan gestures.
