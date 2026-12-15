@@ -455,7 +455,6 @@ class MainActivity : Activity() {
         option(b, "⌖", "Ввести адрес", "Страна, индекс, город, улица, номер дома") { showAddress() }
         option(b, "◎", "GPS-координаты", "Широта и долгота") { showCoordinates() }
         option(b, "▧", "Выбрать на карте", "Перемещайте карту и коснитесь нужного места") { showMapPicker() }
-        option(b, "🚛", "Профиль грузовика", "Габариты, масса, тип груза и ADR") { showTruckProfile() }
         option(b, "▦", "База предприятий", "Поиск фирм и отзывы водителей") { showDirectory(fromMainMenu = false) }
         b.addView(secondary("Назад к карте") { showHome() })
         showPage(b)
@@ -463,7 +462,7 @@ class MainActivity : Activity() {
 
     private fun showTruckProfile() {
         val prefs = getPreferences(0)
-        val b = page("Профиль грузовика", "Параметры транспорта для расчёта грузового маршрута") { showRouteMenu() }
+        val b = page("Профиль грузовика", "Параметры транспорта для расчёта грузового маршрута") { showMainMenu() }
 
         val hero = col().apply {
             background = cardBg(panel, 18)
@@ -1241,6 +1240,14 @@ class MainActivity : Activity() {
             setOnClickListener { dialog.dismiss(); showRouteMenu() }
         }
         content.addView(createRoute, LinearLayout.LayoutParams(-1, dp(66)).apply {
+            bottomMargin = dp(13)
+        })
+
+        val truckProfileTile = menuTile("🚛", "Профиль грузовика", "Масса, габариты, тип груза и ADR") {
+            dialog.dismiss()
+            showTruckProfile()
+        }
+        content.addView(truckProfileTile, LinearLayout.LayoutParams(-1, dp(76)).apply {
             bottomMargin = dp(13)
         })
 
