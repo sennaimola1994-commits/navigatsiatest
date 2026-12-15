@@ -621,7 +621,7 @@ class MainActivity : Activity() {
         }
         b.addView(primary("Написать отзыв") { showReview(c) })
         b.addView(secondary("Построить маршрут") { selectedPoint = LatLng(c.lat, c.lon); showMapPicker() })
-        b.addView(secondary("Назад к базе") { showDirectory() })
+        b.addView(secondary("Назад к базе") { showDirectory(fromMainMenu = directoryOpenedFromMainMenu) })
         showPage(b)
     }
 
