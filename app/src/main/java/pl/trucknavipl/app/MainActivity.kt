@@ -939,11 +939,11 @@ class MainActivity : Activity() {
         lastCameraUpdateMs = SystemClock.elapsedRealtime()
         startNavigationFrameLoop()
 
-        val accuracy = if (filtered.hasAccuracy()) "±${filtered.accuracy.toInt()} м" else "GPS"
+        val accuracyLabel = if (filtered.hasAccuracy()) "±${filtered.accuracy.toInt()} м" else "GPS"
         val coordinates = String.format(Locale.US, "%.5f, %.5f", filtered.latitude, filtered.longitude)
-        locationInfo?.text = "GPS  •  $accuracy\\n$coordinates"
+        locationInfo?.text = "GPS  •  $accuracyLabel\\n$coordinates"
         locationInfo?.contentDescription =
-            "Ваше местоположение: $coordinates. Точность: $accuracy"
+            "Ваше местоположение: $coordinates. Точность: $accuracyLabel"
     }
 
     private fun startNavigationFrameLoop() {
