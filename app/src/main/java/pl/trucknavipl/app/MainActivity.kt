@@ -446,7 +446,7 @@ class MainActivity : Activity() {
     }
 
     private fun showRouteMenu() {
-        val b = page("Маршрут", "Выберите способ указания пункта назначения")
+        val b = page("Маршрут", "Выберите способ указания пункта назначения") { showHome() }
         option(b, "⌖", "Ввести адрес", "Страна, индекс, город, улица, номер дома") { showAddress() }
         option(b, "◎", "GPS-координаты", "Широта и долгота") { showCoordinates() }
         option(b, "▧", "Выбрать на карте", "Перемещайте карту и коснитесь нужного места") { showMapPicker() }
@@ -456,7 +456,7 @@ class MainActivity : Activity() {
     }
 
     private fun showAddress() {
-        val b = page("Ввести адрес", "Введите полный адрес пункта назначения")
+        val b = page("Ввести адрес", "Введите полный адрес пункта назначения") { showRouteMenu() }
         val country = field(b, "Страна", "Polska")
         val postal = field(b, "Почтовый индекс", "")
         val city = field(b, "Город", "")
@@ -476,7 +476,7 @@ class MainActivity : Activity() {
     }
 
     private fun showAddressResult(address: String) {
-        val b = page("Проверка адреса", "Проверьте пункт назначения")
+        val b = page("Проверка адреса", "Проверьте пункт назначения") { showAddress() }
         b.addView(info("Введённый адрес", address))
         b.addView(note("Автоматическое определение координат по адресу будет подключено через сервис геокодирования."))
         b.addView(primary("Добавить адрес в базу предприятий") { showAddCompany(address) })
@@ -486,7 +486,7 @@ class MainActivity : Activity() {
     }
 
     private fun showCoordinates() {
-        val b = page("GPS-координаты", "Введите широту и долготу")
+        val b = page("GPS-координаты", "Введите широту и долготу") { showRouteMenu() }
         val lat = field(b, "Широта (Latitude)", "")
         lat.inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
         val lon = field(b, "Долгота (Longitude)", "")
@@ -554,7 +554,7 @@ class MainActivity : Activity() {
     }
 
     private fun showDirectory() {
-        val b = page("База предприятий", "Адреса, фотографии и отзывы сообщества водителей")
+        val b = page("База предприятий", "Адреса, фотографии и отзывы сообщества водителей") { showRouteMenu() }
         val search = EditText(this).apply {
             hint = "Название фирмы или адрес"; setTextColor(white); setHintTextColor(muted)
             textSize = 15f; setSingleLine(true); setPadding(dp(13), dp(11), dp(13), dp(11)); background = cardBg(panel2, 13)
@@ -594,7 +594,7 @@ class MainActivity : Activity() {
     }
 
     private fun showCompany(c: Company) {
-        val b = page(c.name, c.address)
+        val b = page(c.name, c.address) { showDirectory() }
         b.addView(info("Информация от водителей", c.note.ifBlank { "Пока нет заметок." }))
         val score = if (c.reviews.isEmpty()) "Пока нет оценок" else
             "★ %.1f · %d отзывов".format(c.reviews.map { it.rating }.average(), c.reviews.size)
@@ -615,7 +615,7 @@ class MainActivity : Activity() {
     }
 
     private fun showAddCompany(prefill: String) {
-        val b = page("Добавить предприятие", "Поделитесь полезным адресом с другими водителями")
+        val b = page("Добавить предприятие", "Поделитесь полезным адресом с другими водителями") { showDirectory() }
         val name = field(b, "Название фирмы *", "")
         val address = field(b, "Подробный адрес *", prefill)
         val note = field(b, "Полезное сообщение о фирме", "")
@@ -636,7 +636,7 @@ class MainActivity : Activity() {
     }
 
     private fun showReview(c: Company) {
-        val b = page("Добавить отзыв", c.name)
+        val b = page("Добавить отзыв", c.name) { showCompany(c) }
         var rating = 5
         val stars = txt("★★★★★  5 / 5", 24f, accent, true)
         stars.setOnClickListener { rating = if (rating <= 1) 5 else rating - 1; stars.text = "★".repeat(rating) + "☆".repeat(5-rating) + "  " + rating + " / 5" }
@@ -656,7 +656,7 @@ class MainActivity : Activity() {
     }
 
     private fun showProfile(first: Boolean) {
-        val b = page("Профиль водителя", "Профиль будет отображаться рядом с вашими отзывами")
+        val b = page("Профиль водителя", "Профиль будет отображаться рядом с вашими отзывами") { showHome() }
         val name = field(b, "Имя или псевдоним", driverName)
         val login = field(b, "Логин", driverLogin)
         b.addView(note("Сейчас профиль хранится локально на этом телефоне. Для входа с разных устройств и общей базы подключим серверную авторизацию."))
@@ -673,10 +673,10 @@ class MainActivity : Activity() {
         showPage(b)
     }
 
-    private fun page(title: String, subtitle: String): LinearLayout {
+    private fun page(title: String, subtitle: String, onBack: () -> Unit): LinearLayout {
         val b = col()
         val head = row().apply { gravity = Gravity.CENTER_VERTICAL }
-        head.addView(textButton("‹").apply { setOnClickListener { showRouteMenu() } })
+        head.addView(textButton("‹").apply { contentDescription = "Назад"; setOnClickListener { onBack() } })
         head.addView(txt("TRUCK NAVI PL", 12f, accent, true), weight())
         b.addView(head)
         b.addView(txt(title, 25f, white, true).apply { setPadding(0, dp(13), 0, dp(4)) })
