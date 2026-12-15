@@ -673,6 +673,7 @@ class MainActivity : Activity() {
         showPage(b)
     }
 
+    // Every menu page receives its own parent-navigation action.
     private fun page(title: String, subtitle: String, onBack: () -> Unit): LinearLayout {
         val b = col()
         val head = row().apply { gravity = Gravity.CENTER_VERTICAL }
