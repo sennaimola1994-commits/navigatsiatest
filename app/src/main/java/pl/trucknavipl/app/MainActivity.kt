@@ -804,12 +804,11 @@ class MainActivity : Activity() {
                 return
             }
 
-            val lastFix = providers.mapNotNull { provider ->
+            val knownFixes = providers.mapNotNull { provider ->
                 try { locationManager.getLastKnownLocation(provider) } catch (_: SecurityException) { null }
-            }.firstOrNull { it.provider == LocationManager.GPS_PROVIDER }
-                ?: providers.mapNotNull { provider ->
-                    try { locationManager.getLastKnownLocation(provider) } catch (_: SecurityException) { null }
-                }.maxByOrNull { it.time }
+            }.filter { it.time > System.currentTimeMillis() - 20_000L }
+            val lastFix = knownFixes.firstOrNull { it.provider == LocationManager.GPS_PROVIDER }
+                ?: knownFixes.maxByOrNull { it.time }
             lastFix?.let { showMyLocation(it) }
 
             providers.forEach { provider ->
@@ -859,7 +858,9 @@ class MainActivity : Activity() {
 
         // Reject physically implausible jumps using elapsed fix time and both
         // samples' reported accuracy, rather than a fixed distance threshold.
-        val previous = smoothedLocation
+        val previous = smoothedLocation?.takeIf {
+            !(isSatelliteFix && it.provider != LocationManager.GPS_PROVIDER)
+        }
         if (previous != null) {
             val elapsedMs = rawLocation.time - previous.time
             if (elapsedMs <= 0L) return
