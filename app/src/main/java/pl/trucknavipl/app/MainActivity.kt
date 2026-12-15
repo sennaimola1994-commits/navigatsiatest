@@ -379,6 +379,10 @@ class MainActivity : Activity() {
         driverLogin = prefs.getString("driver_login", "") ?: ""
         root.addView(homeContent, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
+        // First launch must complete truck setup before the driver can enter the map.
+        if (!getPreferences(0).getBoolean("truck_profile_configured", false)) {
+            showTruckProfile(firstSetup = true)
+        }
 
         mapView.getMapAsync { map ->
             truckMap = map
@@ -460,9 +464,10 @@ class MainActivity : Activity() {
         showPage(b)
     }
 
-    private fun showTruckProfile() {
+    private fun showTruckProfile(firstSetup: Boolean = false) {
         val prefs = getPreferences(0)
-        val b = page("Профиль грузовика", "Параметры транспорта для расчёта грузового маршрута") { showMainMenu() }
+        val subtitle = if (firstSetup) "Сначала настроим ваш транспорт. Эти параметры можно изменить позже в главном меню." else "Параметры транспорта для расчёта грузового маршрута"
+        val b = page("Профиль грузовика", subtitle, onBack = { if (!firstSetup) showMainMenu() }, showBack = !firstSetup)
 
         val hero = col().apply {
             background = cardBg(panel, 18)
@@ -504,8 +509,13 @@ class MainActivity : Activity() {
             listOf("Не применяется", "Класс 1 — взрывчатые вещества", "Класс 2 — газы", "Класс 3 — легковоспламеняющиеся жидкости", "Класс 4 — легковоспламеняющиеся твёрдые вещества", "Класс 5 — окисляющие вещества", "Класс 6 — токсичные и инфекционные вещества", "Класс 7 — радиоактивные материалы", "Класс 8 — коррозионные вещества", "Класс 9 — прочие опасные вещества"),
             "Не применяется")
 
-        b.addView(note("Профиль сохраняется на этом устройстве. При построении маршрута приложение должно учитывать эти характеристики вместе с дорожными ограничениями. Выбор профиля сам по себе ещё не подтверждает наличие допуска ADR или фактические документы на груз."))
-        b.addView(secondary("Назад к маршруту") { showRouteMenu() })
+        b.addView(note("Профиль сохраняется на этом устройстве и будет загружаться при каждом следующем запуске. Его можно изменить в главном меню. При построении маршрута приложение должно учитывать эти характеристики вместе с дорожными ограничениями. Выбор профиля сам по себе не подтверждает наличие допуска ADR или документов на груз."))
+        b.addView(primary(if (firstSetup) "Сохранить профиль и начать" else "Сохранить изменения") {
+            prefs.edit().putBoolean("truck_profile_configured", true).apply()
+            toast(if (firstSetup) "Профиль грузовика сохранён" else "Изменения профиля сохранены")
+            if (firstSetup) showHome() else showMainMenu()
+        })
+        if (!firstSetup) b.addView(secondary("Отмена") { showMainMenu() })
         showPage(b)
     }
 
@@ -772,10 +782,10 @@ class MainActivity : Activity() {
     }
 
     // Every menu page receives its own parent-navigation action.
-    private fun page(title: String, subtitle: String, onBack: () -> Unit): LinearLayout {
+    private fun page(title: String, subtitle: String, onBack: () -> Unit, showBack: Boolean = true): LinearLayout {
         val b = col()
         val head = row().apply { gravity = Gravity.CENTER_VERTICAL }
-        head.addView(textButton("‹").apply { contentDescription = "Назад"; setOnClickListener { onBack() } })
+        if (showBack) head.addView(textButton("‹").apply { contentDescription = "Назад"; setOnClickListener { onBack() } })
         head.addView(txt("TRUCK NAVI PL", 12f, accent, true), weight())
         b.addView(head)
         b.addView(txt(title, 25f, white, true).apply { setPadding(0, dp(13), 0, dp(4)) })
@@ -857,6 +867,15 @@ class MainActivity : Activity() {
     private fun weight() = LinearLayout.LayoutParams(0, -2, 1f)
     private fun match() = LinearLayout.LayoutParams(-1, -2)
     private fun toast(value: String) = Toast.makeText(this, value, Toast.LENGTH_SHORT).show()
+
+    @Deprecated("Deprecated in Android")
+    override fun onBackPressed() {
+        if (!getPreferences(0).getBoolean("truck_profile_configured", false)) {
+            showTruckProfile(firstSetup = true)
+        } else {
+            super.onBackPressed()
+        }
+    }
 
     private fun showHome() {
         root.removeAllViews()
