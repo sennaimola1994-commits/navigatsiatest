@@ -390,9 +390,19 @@ class MainActivity : Activity() {
 
         mapView.getMapAsync { map ->
             truckMap = map
-            // Pinch zoom remains enabled, but two-finger twist must not rotate the map
-            // and make the driver's position arrow appear to turn sideways.
+            // Keep the basic map gestures explicitly enabled. Pause the live-follow
+            // camera as soon as a multi-touch gesture begins, otherwise its 60 fps
+            // updates can compete with MapLibre's pinch-zoom animation.
+            map.uiSettings.isZoomGesturesEnabled = true
+            map.uiSettings.isScrollGesturesEnabled = true
             map.uiSettings.isRotateGesturesEnabled = false
+            mapView.setOnTouchListener { _, event ->
+                if (event.actionMasked == android.view.MotionEvent.ACTION_POINTER_DOWN ||
+                    (event.actionMasked == android.view.MotionEvent.ACTION_MOVE && event.pointerCount >= 2)) {
+                    navigationFollowEnabled = false
+                }
+                false
+            }
             map.addOnCameraMoveStartedListener { reason ->
                 if (reason == org.maplibre.android.maps.MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
                     navigationFollowEnabled = false
@@ -1312,6 +1322,10 @@ class MainActivity : Activity() {
             addView(content)
         }
         menuRoot.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        // Keep a clear, persistent way back to the live map at the bottom of the menu.
+        menuRoot.addView(primary("Вернуться к карте") { dialog.dismiss() },
+            LinearLayout.LayoutParams(-1, dp(54)).apply { topMargin = dp(12) })
 
         menuRoot.addView(View(this).apply { setBackgroundColor(stroke) },
             LinearLayout.LayoutParams(-1, dp(1)).apply {
