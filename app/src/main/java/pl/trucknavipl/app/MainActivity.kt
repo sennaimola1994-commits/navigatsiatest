@@ -52,10 +52,10 @@ import org.maplibre.android.annotations.IconFactory
 
 class MainActivity : Activity() {
 
-    // TRUCK NAVI graphite and warm-gold premium design system.
+    // TRUCK NAVI graphite and soft-white monochrome design system.
     private val backgroundColor = Color.rgb(17, 19, 23)
     private val panelColor = Color.rgb(34, 37, 43)
-    private val accentColor = Color.rgb(232, 185, 62)
+    private val accentColor = Color.rgb(235, 236, 238)
     private val mutedColor = Color.rgb(174, 177, 183)
     private val bg = backgroundColor
     private val panel = panelColor
@@ -117,10 +117,25 @@ class MainActivity : Activity() {
 
         window.statusBarColor = backgroundColor
         window.navigationBarColor = backgroundColor
+        // Draw inside Android's safe content area so system navigation controls never cover app UI.
+        window.decorView.systemUiVisibility = 0
         // Keep the display awake while TRUCK NAVI is in the foreground.
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        root = FrameLayout(this).apply { setBackgroundColor(backgroundColor) }
+        root = FrameLayout(this).apply {
+            setBackgroundColor(backgroundColor)
+            // Apply status-bar, cutout and bottom navigation-bar insets to the content frame.
+            // Children are laid out only inside the remaining safe area, including gesture navigation.
+            setOnApplyWindowInsetsListener { view, insets ->
+                view.setPadding(
+                    insets.systemWindowInsetLeft,
+                    insets.systemWindowInsetTop,
+                    insets.systemWindowInsetRight,
+                    insets.systemWindowInsetBottom
+                )
+                insets.consumeSystemWindowInsets()
+            }
+        }
         homeContent = FrameLayout(this).apply { setBackgroundColor(backgroundColor) }
 
         mapView = MapView(this)
@@ -147,15 +162,15 @@ class MainActivity : Activity() {
             FrameLayout.LayoutParams(dp(64), dp(64), Gravity.CENTER)
         )
 
-        // Responsive layout: tablets use compact horizontal navigation bars.
+        // Landscape phones and tablets use compact horizontal navigation bars to maximize map area.
         val tabletLayout = resources.configuration.smallestScreenWidthDp >= 600 ||
             resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
 
         val topPanel = LinearLayout(this).apply {
             orientation = if (tabletLayout) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(if (tabletLayout) 12 else 14), dp(if (tabletLayout) 8 else 12),
-                dp(if (tabletLayout) 12 else 14), dp(if (tabletLayout) 8 else 10))
+            setPadding(dp(if (tabletLayout) 8 else 14), dp(if (tabletLayout) 4 else 12),
+                dp(if (tabletLayout) 8 else 14), dp(if (tabletLayout) 4 else 10))
             background = rounded(panelColor, 18)
             elevation = dp(8).toFloat()
         }
@@ -181,7 +196,7 @@ class MainActivity : Activity() {
         lanes.addView(lane("↖", "A2"))
         lanes.addView(lane("↑", "прямо"))
         lanes.addView(lane("↗", "съезд"))
-        guidanceRow.addView(lanes, LinearLayout.LayoutParams(0, dp(if (tabletLayout) 50 else 64), 1f))
+        guidanceRow.addView(lanes, LinearLayout.LayoutParams(0, dp(if (tabletLayout) 42 else 64), 1f))
 
         val speedCard = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -204,7 +219,7 @@ class MainActivity : Activity() {
         speedLimit.addView(label("лимит", 9f, mutedColor))
         speedCard.addView(currentSpeed)
         speedCard.addView(speedLimit)
-        val speedParams = LinearLayout.LayoutParams(dp(if (tabletLayout) 126 else 142), dp(if (tabletLayout) 50 else 64))
+        val speedParams = LinearLayout.LayoutParams(dp(if (tabletLayout) 112 else 142), dp(if (tabletLayout) 42 else 64))
         speedParams.setMargins(dp(8), 0, 0, 0)
         guidanceRow.addView(speedCard, speedParams)
 
@@ -232,8 +247,8 @@ class MainActivity : Activity() {
             orientation = if (tabletLayout) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
             background = rounded(panelColor, 20)
-            setPadding(dp(if (tabletLayout) 12 else 14), dp(if (tabletLayout) 7 else 13),
-                dp(if (tabletLayout) 12 else 14), dp(if (tabletLayout) 7 else 12))
+            setPadding(dp(if (tabletLayout) 8 else 14), dp(if (tabletLayout) 4 else 13),
+                dp(if (tabletLayout) 8 else 14), dp(if (tabletLayout) 4 else 12))
             elevation = dp(10).toFloat()
         }
 
@@ -267,7 +282,7 @@ class MainActivity : Activity() {
 
         val separator = View(this).apply { setBackgroundColor(Color.rgb(75, 78, 84)) }
         bottomPanel.addView(separator, if (tabletLayout)
-            LinearLayout.LayoutParams(dp(1), dp(54)).apply { setMargins(dp(10), 0, dp(10), 0) }
+            LinearLayout.LayoutParams(dp(1), dp(42)).apply { setMargins(dp(10), 0, dp(10), 0) }
         else LinearLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(1)))
 
         val actions = LinearLayout(this).apply {
@@ -289,8 +304,8 @@ class MainActivity : Activity() {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM
-            ).apply { setMargins(dp(if (tabletLayout) 8 else 12), 0, dp(if (tabletLayout) 8 else 12),
-                dp(if (tabletLayout) 8 else 12)) }
+            ).apply { setMargins(dp(if (tabletLayout) 6 else 12), 0, dp(if (tabletLayout) 6 else 12),
+                dp(if (tabletLayout) 4 else 12)) }
         )
 
         // Индикатор состояния GPS и координат текущего местоположения.
@@ -322,7 +337,7 @@ class MainActivity : Activity() {
         homeContent.addView(locationInfo, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.TOP or Gravity.END
-        ).apply { setMargins(0, dp(if (tabletLayout) 76 else 140), dp(14), 0) })
+        ).apply { setMargins(0, dp(if (tabletLayout) 58 else 140), dp(14), 0) })
 
         // Кнопка центрирования карты.
         val recenter = TextView(this).apply {
@@ -1278,7 +1293,7 @@ class MainActivity : Activity() {
             setPadding(dp(20), 0, dp(18), 0)
             background = GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.rgb(190, 143, 39), Color.rgb(239, 193, 72))
+                intArrayOf(Color.rgb(77, 81, 88), Color.rgb(105, 109, 116))
             ).apply { cornerRadius = dp(17).toFloat() }
             isClickable = true
             isFocusable = true
@@ -1407,7 +1422,7 @@ class MainActivity : Activity() {
             setTextColor(accentColor)
             gravity = Gravity.CENTER
             background = GradientDrawable().apply {
-                setColor(Color.rgb(57, 55, 47))
+                setColor(Color.rgb(55, 58, 64))
                 cornerRadius = dp(12).toFloat()
             }
         }
@@ -1436,7 +1451,7 @@ class MainActivity : Activity() {
         tile.addView(TextView(this).apply {
             text = "›"
             textSize = 25f
-            setTextColor(Color.rgb(171, 151, 103))
+            setTextColor(Color.rgb(190, 192, 196))
             gravity = Gravity.CENTER
         }, LinearLayout.LayoutParams(dp(20), dp(46)))
         return tile
