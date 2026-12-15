@@ -117,6 +117,8 @@ class MainActivity : Activity() {
 
         window.statusBarColor = backgroundColor
         window.navigationBarColor = backgroundColor
+        // Keep the display awake while TRUCK NAVI is in the foreground.
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         root = FrameLayout(this).apply { setBackgroundColor(backgroundColor) }
         homeContent = FrameLayout(this).apply { setBackgroundColor(backgroundColor) }
