@@ -353,10 +353,15 @@ class MainActivity : Activity() {
                         .bearing(lastHeading.toDouble())
                         .tilt(45.0)
                         .build()
-                    map.animateCamera(
-                        org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(cameraPosition),
-                        700
+                    // Apply the target and zoom immediately. The 60 fps follow loop
+                    // otherwise competes with animateCamera and keeps restoring the old zoom.
+                    map.moveCamera(
+                        org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(cameraPosition)
                     )
+                    navigationDisplayLatitude = location.latitude
+                    navigationDisplayLongitude = location.longitude
+                    navigationDisplayBearing = lastHeading
+                    lastNavigationFrameMs = SystemClock.elapsedRealtime()
                 }
             }
         }
@@ -783,17 +788,16 @@ class MainActivity : Activity() {
 
         var started = false
         try {
-            // Use every available provider. Some devices report GPS as enabled but do not
-            // deliver fixes immediately; the network provider can supply the first position.
-            // Try all location sources supported by Android, including PASSIVE.
-            // This prevents a blank map when one device has no active network provider.
-            val providers = locationManager.getProviders(true)
-                .filter {
-                    it == LocationManager.GPS_PROVIDER ||
-                    it == LocationManager.NETWORK_PROVIDER ||
-                    it == LocationManager.PASSIVE_PROVIDER
-                }
-                .distinct()
+            // Prefer satellite GPS. Network location is only a fallback until the
+            // first real GPS fix arrives; PASSIVE updates are deliberately excluded.
+            val gpsEnabled = fineGranted && locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)
+            val providers = if (gpsEnabled) {
+                listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+                    .filter { it in locationManager.getProviders(true) }
+            } else {
+                listOf(LocationManager.NETWORK_PROVIDER)
+                    .filter { it in locationManager.getProviders(true) }
+            }
 
             if (providers.isEmpty()) {
                 locationInfo?.text = "GPS  •  ВКЛЮЧИ ГЕОЛОКАЦИЮ"
@@ -802,16 +806,18 @@ class MainActivity : Activity() {
 
             val lastFix = providers.mapNotNull { provider ->
                 try { locationManager.getLastKnownLocation(provider) } catch (_: SecurityException) { null }
-            }.maxByOrNull { it.time }
+            }.firstOrNull { it.provider == LocationManager.GPS_PROVIDER }
+                ?: providers.mapNotNull { provider ->
+                    try { locationManager.getLastKnownLocation(provider) } catch (_: SecurityException) { null }
+                }.maxByOrNull { it.time }
             lastFix?.let { showMyLocation(it) }
 
             providers.forEach { provider ->
                 try {
-                    if (provider == LocationManager.GPS_PROVIDER && !fineGranted) return@forEach
                     locationManager.requestLocationUpdates(provider, 1000L, 0f, gpsListener, mainLooper)
                     started = true
                 } catch (_: SecurityException) {
-                    // Continue with the other provider if this one is not permitted.
+                    // Continue with the remaining permitted fallback provider.
                 } catch (_: IllegalArgumentException) {
                     // Provider is unavailable on this device.
                 }
@@ -840,30 +846,51 @@ class MainActivity : Activity() {
     private fun showMyLocation(rawLocation: Location) {
         val map = truckMap ?: return
 
-        // Filter GPS noise lightly. The render loop below, not the GPS callback,
-        // is responsible for moving the camera on every display frame.
+        // A network fix may initialize the map, but it must never overwrite a
+        // satellite fix. Ignore passive and stale samples entirely.
+        val nowWallClock = System.currentTimeMillis()
+        if (rawLocation.time <= 0L || nowWallClock - rawLocation.time > 20_000L) return
+        val isSatelliteFix = rawLocation.provider == LocationManager.GPS_PROVIDER
+        if (!isSatelliteFix && rawLocation.provider != LocationManager.NETWORK_PROVIDER) return
+        if (!isSatelliteFix && smoothedLocation?.provider == LocationManager.GPS_PROVIDER) return
+
+        val accuracy = if (rawLocation.hasAccuracy()) rawLocation.accuracy else 100f
+        if (isSatelliteFix && accuracy > 65f) return
+
+        // Reject physically implausible jumps using elapsed fix time and both
+        // samples' reported accuracy, rather than a fixed distance threshold.
         val previous = smoothedLocation
+        if (previous != null) {
+            val elapsedMs = rawLocation.time - previous.time
+            if (elapsedMs <= 0L) return
+            val distance = previous.distanceTo(rawLocation)
+            val elapsedSeconds = elapsedMs / 1000f
+            val previousAccuracy = if (previous.hasAccuracy()) previous.accuracy else 35f
+            val allowedMeters = (elapsedSeconds * 55f + accuracy + previousAccuracy + 25f)
+                .coerceAtLeast(90f)
+            if (distance > allowedMeters) return
+        }
+
+        // Keep the position filter responsive while reducing low-quality GPS jitter.
         val filtered = Location(rawLocation)
         if (previous != null) {
-            val distance = previous.distanceTo(rawLocation)
-            val elapsedMs = (rawLocation.time - previous.time).coerceAtLeast(0L)
-            val jump = distance > 250f && elapsedMs < 10_000L
-            if (!jump) {
-                val accuracy = if (rawLocation.hasAccuracy()) rawLocation.accuracy else 25f
-                val alpha = when {
-                    accuracy <= 8f -> 0.78f
-                    accuracy <= 20f -> 0.68f
-                    else -> 0.56f
-                }
-                filtered.latitude = previous.latitude + (rawLocation.latitude - previous.latitude) * alpha
-                filtered.longitude = previous.longitude + (rawLocation.longitude - previous.longitude) * alpha
+            val alpha = when {
+                accuracy <= 8f -> 0.86f
+                accuracy <= 20f -> 0.76f
+                accuracy <= 35f -> 0.66f
+                else -> 0.52f
             }
+            filtered.latitude = previous.latitude + (rawLocation.latitude - previous.latitude) * alpha
+            filtered.longitude = previous.longitude + (rawLocation.longitude - previous.longitude) * alpha
         }
 
         var targetHeading = lastHeading
-        if (filtered.hasBearing() && filtered.hasSpeed() && filtered.speed >= 1.2f) {
+        val bearingQualityGood = !filtered.hasBearingAccuracy() ||
+            filtered.bearingAccuracyDegrees <= 30f
+        if (filtered.hasBearing() && filtered.hasSpeed() &&
+            filtered.speed >= 2.5f && accuracy <= 35f && bearingQualityGood) {
             targetHeading = filtered.bearing
-        } else if (previous != null && previous.distanceTo(filtered) >= 2.5f) {
+        } else if (previous != null && previous.distanceTo(filtered) >= 5f) {
             targetHeading = previous.bearingTo(filtered)
         }
         targetHeading = (targetHeading + 360f) % 360f
