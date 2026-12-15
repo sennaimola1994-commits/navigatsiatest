@@ -179,7 +179,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        brandRow.addView(label("TRUCK NAVI", if (tabletLayout) 15f else 18f, Color.WHITE, true),
+        brandRow.addView(label("TRUCKERS POLSKA", if (tabletLayout) 15f else 18f, Color.WHITE, true),
             if (tabletLayout) LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f) else weightParams())
         brandRow.addView(label("PL  •  GPS", 10f, accentColor, true))
 
@@ -812,7 +812,7 @@ class MainActivity : Activity() {
         val b = col()
         val head = row().apply { gravity = Gravity.CENTER_VERTICAL }
         if (showBack) head.addView(textButton("‹").apply { contentDescription = "Назад"; setOnClickListener { onBack() } })
-        head.addView(txt("TRUCK NAVI PL", 12f, accent, true), weight())
+        head.addView(txt("TRUCKERS POLSKA", 12f, accent, true), weight())
         b.addView(head)
         b.addView(txt(title, 25f, white, true).apply { setPadding(0, dp(13), 0, dp(4)) })
         b.addView(txt(subtitle, 13f, muted).apply { setPadding(0, 0, 0, dp(16)) })
@@ -1190,7 +1190,7 @@ class MainActivity : Activity() {
         }
         val facePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(0f, size * 0.08f, size.toFloat(), size.toFloat(),
-                intArrayOf(Color.rgb(255, 229, 153), Color.rgb(239, 190, 64), Color.rgb(183, 128, 24)),
+                intArrayOf(Color.rgb(250, 250, 248), Color.rgb(224, 226, 229), Color.rgb(170, 174, 180)),
                 null, Shader.TileMode.CLAMP)
         }
         canvas.drawPath(face, facePaint)
@@ -1201,7 +1201,7 @@ class MainActivity : Activity() {
             close()
         }
         canvas.drawPath(facet, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(105, 255, 239, 196)
+            color = Color.argb(70, 255, 255, 255)
         })
         canvas.drawPath(face, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
@@ -1247,7 +1247,7 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         heading.addView(TextView(this).apply {
-            text = "TRUCK NAVI  /  POLAND"
+            text = "TRUCKERS POLSKA"
             textSize = 11f
             letterSpacing = 0.16f
             setTextColor(accentColor)
@@ -1316,7 +1316,7 @@ class MainActivity : Activity() {
             Triple("⌕", "База предприятий", "Адреса, въезды и отзывы водителей"),
             Triple("☆", "Избранное", "Сохранённые места и маршруты"),
             Triple("⚙", "Настройки", "Параметры приложения и навигации"),
-            Triple("ⓘ", "О приложении", "Информация о TRUCK NAVI")
+            Triple("ⓘ", "О приложении", "Информация о Truckers Polska")
         )
         items.forEach { item ->
             val tile = menuTile(item.first, item.second, item.third) {
@@ -1349,7 +1349,7 @@ class MainActivity : Activity() {
                 bottomMargin = dp(10)
             })
         menuRoot.addView(TextView(this).apply {
-            text = "TRUCK NAVI  •  ВАША НАВИГАЦИЯ"
+            text = "TRUCKERS POLSKA  •  RAZEM NA TRASIE"
             textSize = 10f
             letterSpacing = 0.12f
             setTextColor(Color.rgb(139, 142, 148))
@@ -1376,7 +1376,7 @@ class MainActivity : Activity() {
 
     private fun confirmExitApplication() {
         AlertDialog.Builder(this)
-            .setTitle("Выйти из TRUCK NAVI?")
+            .setTitle("Выйти из Truckers Polska?")
             .setMessage("Приложение будет закрыто.")
             .setNegativeButton("Отмена", null)
             .setPositiveButton("Выйти") { _, _ -> finishAffinity() }
@@ -1512,7 +1512,7 @@ class MainActivity : Activity() {
         GradientDrawable().apply {
             setColor(color)
             cornerRadius = dp(radius).toFloat()
-            setStroke(dp(1), Color.rgb(75, 72, 61))
+            setStroke(dp(1), Color.rgb(75, 78, 84))
         }
 
     private fun weightParams() =
