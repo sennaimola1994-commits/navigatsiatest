@@ -163,8 +163,8 @@ class MainActivity : Activity() {
         )
 
         // Landscape phones and tablets use compact horizontal navigation bars to maximize map area.
-        val tabletLayout = resources.configuration.smallestScreenWidthDp >= 600 ||
-            resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        // A phone remains a phone in landscape; only genuinely large-screen devices use tablet layout.
+        val tabletLayout = resources.configuration.smallestScreenWidthDp >= 600
 
         val topPanel = LinearLayout(this).apply {
             orientation = if (tabletLayout) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
@@ -232,15 +232,18 @@ class MainActivity : Activity() {
             topPanel.addView(guidanceRow)
         }
 
-        homeContent.addView(
-            topPanel,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP
-            ).apply { setMargins(dp(if (tabletLayout) 8 else 12), dp(if (tabletLayout) 8 else 12),
-                dp(if (tabletLayout) 8 else 12), 0) }
-        )
+        // Keep the entire upper guidance drawer off phone screens so the map gets the full height.
+        // Large-screen tablet layouts may retain the compact guidance strip.
+        if (tabletLayout) {
+            homeContent.addView(
+                topPanel,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.TOP
+                ).apply { setMargins(dp(8), dp(8), dp(8), 0) }
+            )
+        }
 
         // Phone: stacked route card. Tablet: route data and shortcuts share one row.
         val bottomPanel = LinearLayout(this).apply {
@@ -337,7 +340,7 @@ class MainActivity : Activity() {
         homeContent.addView(locationInfo, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.TOP or Gravity.END
-        ).apply { setMargins(0, dp(if (tabletLayout) 58 else 140), dp(14), 0) })
+        ).apply { setMargins(0, dp(if (tabletLayout) 58 else 12), dp(14), 0) })
 
         // Кнопка центрирования карты.
         val recenter = TextView(this).apply {
@@ -1340,7 +1343,11 @@ class MainActivity : Activity() {
         menuRoot.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
         // Keep a clear, persistent way back to the live map at the bottom of the menu.
-        menuRoot.addView(primary("Вернуться к карте") { dialog.dismiss() },
+        menuRoot.addView(primary("Вернуться к карте") {
+            dialog.dismiss()
+            // Always restore the actual map root, even if the menu was opened from another page.
+            showHome()
+        },
             LinearLayout.LayoutParams(-1, dp(54)).apply { topMargin = dp(12) })
 
         menuRoot.addView(View(this).apply { setBackgroundColor(stroke) },
