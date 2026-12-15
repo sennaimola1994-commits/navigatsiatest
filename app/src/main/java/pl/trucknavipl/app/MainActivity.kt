@@ -782,7 +782,7 @@ class MainActivity : Activity() {
     }
 
     // Every menu page receives its own parent-navigation action.
-    private fun page(title: String, subtitle: String, onBack: () -> Unit, showBack: Boolean = true): LinearLayout {
+    private fun page(title: String, subtitle: String, showBack: Boolean = true, onBack: () -> Unit): LinearLayout {
         val b = col()
         val head = row().apply { gravity = Gravity.CENTER_VERTICAL }
         if (showBack) head.addView(textButton("‹").apply { contentDescription = "Назад"; setOnClickListener { onBack() } })
