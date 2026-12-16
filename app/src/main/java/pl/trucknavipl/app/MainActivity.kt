@@ -1,14 +1,18 @@
 package pl.trucknavipl.app
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.app.Dialog
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 
@@ -153,10 +157,10 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(10), 0, 0)
         }
-        actions.addView(action("⌖", "Маршрут") { showComingSoon("Построение маршрута") }, weightParams())
+        actions.addView(action("⌕", "Маршрут") { showRouteDialog() }, weightParams())
         actions.addView(action("P", "Паркинг") { showComingSoon("Поиск парковок") }, weightParams())
         actions.addView(action("⛽", "Топливо") { showComingSoon("Поиск заправок") }, weightParams())
-        actions.addView(action("☰", "Меню") { showComingSoon("Главное меню") }, weightParams())
+        actions.addView(action("☰", "Меню") { showMainMenu() }, weightParams())
         bottomPanel.addView(actions)
 
         root.addView(
@@ -205,6 +209,291 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun showMainMenu() {
+        val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val menuRoot = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(5, 14, 25), Color.rgb(10, 29, 46), Color.rgb(5, 14, 25))
+            )
+            setPadding(dp(20), dp(28), dp(20), dp(18))
+            fitsSystemWindows = true
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val heading = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        heading.addView(label("TRUCK NAVI  •  PL", 11f, accentColor, true).apply {
+            gravity = Gravity.START
+            letterSpacing = 0.18f
+        })
+        heading.addView(TextView(this).apply {
+            text = "Главное меню"
+            textSize = 29f
+            setTextColor(Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.START
+            setPadding(0, dp(5), 0, 0)
+        })
+        header.addView(heading)
+        val closeButton = TextView(this).apply {
+            text = "×"
+            textSize = 30f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = rounded(Color.rgb(20, 45, 65), 15)
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Вернуться на карту"
+            setOnClickListener { dialog.dismiss() }
+        }
+        header.addView(closeButton, LinearLayout.LayoutParams(dp(48), dp(48)))
+        menuRoot.addView(header)
+
+        menuRoot.addView(TextView(this).apply {
+            text = "Управление навигацией и функциями водителя"
+            textSize = 13f
+            setTextColor(mutedColor)
+            setPadding(0, dp(8), 0, dp(20))
+        })
+
+        val divider = View(this).apply { setBackgroundColor(Color.rgb(35, 69, 92)) }
+        menuRoot.addView(divider, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(1)
+        ))
+
+        val items = listOf(
+            Triple("⌖", "Маршрут", "Создать маршрут и выбрать пункт назначения"),
+            Triple("☷", "Настройка окна навигации", "Настроить вид карты и информационные блоки"),
+            Triple("🚛", "Профиль грузовика", "Параметры и ограничения вашего грузовика"),
+            Triple("▣", "Камера", "Камеры и дорожные предупреждения"),
+            Triple("⚙", "Настройки", "Звуковые уведомления и язык приложения")
+        )
+
+        val scrollContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(17), 0, dp(12))
+        }
+        items.forEach { item ->
+            val tile = menuTile(item.first, item.second, item.third) {
+                dialog.dismiss()
+                when (item.second) {
+                    "Маршрут" -> showRouteDialog()
+                    "Настройки" -> showSettingsDialog()
+                    else -> showComingSoon(item.second)
+                }
+            }
+            val params = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(91)
+            )
+            params.setMargins(0, 0, 0, dp(11))
+            scrollContent.addView(tile, params)
+        }
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            addView(scrollContent)
+        }
+        menuRoot.addView(scroll, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
+
+        val mapButton = TextView(this).apply {
+            text = "⌖     ВЕРНУТЬСЯ НА ГЛАВНЫЙ ЭКРАН"
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = 0.06f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.rgb(0, 137, 199), Color.rgb(31, 184, 232))
+            ).apply { cornerRadius = dp(16).toFloat() }
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { dialog.dismiss() }
+        }
+        menuRoot.addView(mapButton, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(56)
+        ))
+
+        val exitButton = TextView(this).apply {
+            text = "ВЫХОД ИЗ ПРИЛОЖЕНИЯ"
+            textSize = 12f
+            setTextColor(mutedColor)
+            gravity = Gravity.CENTER
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                dialog.dismiss()
+                finishAffinity()
+            }
+        }
+        menuRoot.addView(exitButton, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(43)
+        ))
+
+        dialog.setContentView(menuRoot)
+        dialog.setCancelable(true)
+        dialog.setCanceledOnTouchOutside(false)
+        dialog.show()
+        dialog.window?.apply {
+            setBackgroundDrawableResource(android.R.color.transparent)
+            setLayout(
+                android.view.WindowManager.LayoutParams.MATCH_PARENT,
+                android.view.WindowManager.LayoutParams.MATCH_PARENT
+            )
+            statusBarColor = Color.rgb(5, 14, 25)
+            navigationBarColor = Color.rgb(5, 14, 25)
+            decorView.systemUiVisibility = 0
+        }
+    }
+
+    private fun showSettingsDialog() {
+        AlertDialog.Builder(this)
+            .setTitle("Настройки")
+            .setItems(arrayOf("Звуковые уведомления", "Язык приложения")) { _, which ->
+                showComingSoon(if (which == 0) "Звуковые уведомления" else "Язык приложения")
+            }
+            .setNegativeButton("Назад", null)
+            .show()
+    }
+
+    private fun menuTile(
+        symbol: String,
+        title: String,
+        subtitle: String,
+        onClick: () -> Unit
+    ): View {
+        val tile = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(13), dp(10), dp(14), dp(10))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.rgb(22, 49, 72), Color.rgb(12, 29, 46))
+            ).apply {
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), Color.rgb(43, 82, 109))
+            }
+            elevation = dp(4).toFloat()
+            isClickable = true
+            isFocusable = true
+            contentDescription = "$title. $subtitle"
+            setOnClickListener { onClick() }
+        }
+
+        val iconBadge = TextView(this).apply {
+            text = symbol
+            textSize = if (symbol == "🚛") 23f else 25f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(accentColor)
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(17, 61, 88), Color.rgb(10, 39, 61))
+            ).apply {
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), Color.rgb(35, 91, 124))
+            }
+        }
+        tile.addView(iconBadge, LinearLayout.LayoutParams(dp(51), dp(51)))
+
+        val textBlock = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(13), 0, dp(7), 0)
+        }
+        textBlock.addView(TextView(this).apply {
+            text = title
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            maxLines = 1
+        })
+        textBlock.addView(TextView(this).apply {
+            text = subtitle
+            textSize = 11f
+            setTextColor(mutedColor)
+            maxLines = 2
+            setPadding(0, dp(4), 0, 0)
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+        tile.addView(textBlock, LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.MATCH_PARENT, 1f
+        ))
+
+        tile.addView(TextView(this).apply {
+            text = "›"
+            textSize = 30f
+            setTextColor(Color.rgb(91, 169, 205))
+            gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(dp(22), dp(48)))
+
+        return tile
+    }
+
+    private fun showRouteDialog() {
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+
+        val addressInput = EditText(this).apply {
+            hint = "Введите адрес или координаты"
+            textSize = 16f
+            setSingleLine(true)
+            setTextColor(Color.WHITE)
+            setHintTextColor(mutedColor)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = rounded(Color.rgb(20, 48, 70), 10)
+        }
+        content.addView(addressInput, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(54)
+        ))
+
+        val favoritesButton = TextView(this).apply {
+            text = "☆  Выбрать адрес из избранного"
+            textSize = 14f
+            setTextColor(accentColor)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(14), dp(4), dp(8))
+            setOnClickListener {
+                showComingSoon("Избранные адреса")
+            }
+        }
+        content.addView(favoritesButton)
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Маршрут")
+            .setView(content)
+            .setPositiveButton("Продолжить", null)
+            .setNegativeButton("Закрыть", null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val destination = addressInput.text.toString().trim()
+                if (destination.isEmpty()) {
+                    addressInput.error = "Введите адрес или координаты"
+                } else {
+                    dialog.dismiss()
+                    showComingSoon("Поиск маршрута: $destination")
+                }
+            }
+        }
+        dialog.show()
+    }
+
     private fun lane(arrow: String, caption: String): View {
         val item = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -230,9 +519,11 @@ class MainActivity : Activity() {
         val item = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(dp(3), dp(3), dp(3), dp(3))
+            setPadding(dp(3), dp(6), dp(3), dp(6))
+            minimumHeight = dp(58)
             isClickable = true
             isFocusable = true
+            contentDescription = caption
             setOnClickListener { onClick() }
         }
         item.addView(label(symbol, 23f, accentColor, true))

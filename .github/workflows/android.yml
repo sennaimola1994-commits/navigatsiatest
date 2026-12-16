@@ -3,9 +3,11 @@ on:
   push:
     branches:
       - main
+      - feature/premium-main-menu
   pull_request:
     branches:
       - main
+      - feature/create-route-menu-item
   workflow_dispatch:
 
 jobs:
