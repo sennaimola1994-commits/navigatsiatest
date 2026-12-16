@@ -81,6 +81,12 @@ class MainActivity : Activity() {
     private var activeRouteDistanceKm = 0.0
     private var activeRouteDurationSeconds = 0.0
     private var activeRouteDestination = ""
+    private data class RouteOption(
+        val points: List<LatLng>, val distanceKm: Double, val durationSeconds: Double,
+        val instructions: List<String>, val label: String
+    )
+    private var routeOptions: List<RouteOption> = emptyList()
+    private var selectedRouteIndex = 0
     private var driverLogin = ""
     private var driverName = ""
     private val companies = mutableListOf<Company>()
@@ -725,7 +731,8 @@ class MainActivity : Activity() {
                 .put("weight", mass).put("axle_load", profileNumber("truck_axle_load", 9.0))
                 .put("axle_count", profileNumber("truck_axle_count", 5.0).toInt())
                 .put("hazmat", adr).put("use_truck_route", 0.8)))
-            .put("units", "kilometers").put("directions_type", "maneuvers").put("shape_format", "polyline6")
+            .put("units", "kilometers").put("directions_type", "maneuvers")
+            .put("shape_format", "polyline6").put("alternates", 2)
         toast("Рассчитываем грузовой маршрут…")
         Thread {
             var c: HttpURLConnection? = null
@@ -740,19 +747,33 @@ class MainActivity : Activity() {
                 val stream = if (status in 200..299) c.inputStream else c.errorStream
                 val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
                 if (status !in 200..299) throw IllegalStateException("Маршрутизатор вернул HTTP $status")
-                val trip = JSONObject(body).getJSONObject("trip")
-                val leg = trip.getJSONArray("legs").getJSONObject(0)
-                val points = decodePolyline6(leg.getString("shape"))
-                val summary = trip.optJSONObject("summary") ?: leg.optJSONObject("summary") ?: JSONObject()
-                val steps = leg.optJSONArray("maneuvers") ?: JSONArray()
-                val instructions = (0 until minOf(steps.length(), 4)).map { steps.getJSONObject(it).optString("instruction") }
-                    .filter { it.isNotBlank() }
+                val response = JSONObject(body)
+                fun readOption(trip: JSONObject, routeName: String): RouteOption {
+                    val leg = trip.getJSONArray("legs").getJSONObject(0)
+                    val points = decodePolyline6(leg.getString("shape"))
+                    val summary = trip.optJSONObject("summary") ?: leg.optJSONObject("summary") ?: JSONObject()
+                    val steps = leg.optJSONArray("maneuvers") ?: JSONArray()
+                    val instructions = (0 until minOf(steps.length(), 4))
+                        .map { steps.getJSONObject(it).optString("instruction") }
+                        .filter { it.isNotBlank() }
+                    return RouteOption(points, summary.optDouble("length", 0.0),
+                        summary.optDouble("time", 0.0), instructions, routeName)
+                }
+                val options = mutableListOf<RouteOption>()
+                options.add(readOption(response.getJSONObject("trip"), "Основной маршрут"))
+                val alternates = response.optJSONArray("alternates") ?: JSONArray()
+                for (i in 0 until alternates.length()) {
+                    val item = alternates.getJSONObject(i)
+                    val trip = item.optJSONObject("trip") ?: item
+                    try { options.add(readOption(trip, "Альтернативный маршрут " + (i + 1))) }
+                    catch (_: Exception) { /* Ignore malformed alternatives, keep valid routes. */ }
+                }
                 runOnUiThread {
-                    activeRoutePoints = points
-                    activeRouteDistanceKm = summary.optDouble("length", 0.0)
-                    activeRouteDurationSeconds = summary.optDouble("time", 0.0)
+                    routeOptions = options
+                    selectedRouteIndex = 0
                     activeRouteDestination = label
-                    showRoutePreview(instructions, adr)
+                    applySelectedRoute()
+                    showRoutePreview(adr)
                 }
             } catch (e: Exception) { runOnUiThread { toast(e.message ?: "Не удалось построить маршрут") } }
             finally { c?.disconnect() }
@@ -778,24 +799,51 @@ class MainActivity : Activity() {
         return points
     }
 
-    private fun showRoutePreview(instructions: List<String>, adr: Boolean) {
-        val h = (activeRouteDurationSeconds / 3600).toInt()
-        val m = ((activeRouteDurationSeconds % 3600) / 60).toInt()
-        val b = page("Маршрут рассчитан", activeRouteDestination) { showRouteMenu() }
-        val card = col().apply { background = cardBg(panel, 18); setPadding(dp(16), dp(16), dp(16), dp(16)) }
-        card.addView(txt("%.1f км".format(Locale.US, activeRouteDistanceKm), 28f, white, true))
-        card.addView(txt(if (h > 0) "В пути: $h ч $m мин" else "В пути: $m мин", 14f, muted))
-        card.addView(txt("Грузовой профиль: масса %.1f т · высота %.1f м · ширина %.2f м".format(
-            profileNumber("truck_mass", 40.0), profileNumber("truck_height", 4.0), profileNumber("truck_width", 2.55)), 11f, muted))
-        if (adr) card.addView(txt("ADR: передан признак опасного груза", 11f, muted))
-        b.addView(card, match())
-        instructions.forEachIndexed { n, step -> b.addView(info("Манёвр " + (n + 1), step)) }
-        b.addView(note("Данные OpenStreetMap могут быть неполными или устаревшими. Проверяйте знаки и официальные ограничения. Расчёт не гарантирует юридическую допустимость проезда."))
-        b.addView(primary("Показать маршрут на карте") { showRouteOnMap() })
+    private fun applySelectedRoute() {
+        val option = routeOptions.getOrNull(selectedRouteIndex) ?: return
+        activeRoutePoints = option.points
+        activeRouteDistanceKm = option.distanceKm
+        activeRouteDurationSeconds = option.durationSeconds
+    }
+
+    private fun showRoutePreview(adr: Boolean) {
+        val b = page("Выбор маршрута", activeRouteDestination) { showRouteMenu() }
+        b.addView(note("Выберите подходящий грузовой маршрут. Навигация начнётся только после нажатия «В путь» под выбранным вариантом."))
+        routeOptions.forEachIndexed { index, option ->
+            val h = (option.durationSeconds / 3600).toInt()
+            val m = ((option.durationSeconds % 3600) / 60).toInt()
+            val selected = index == selectedRouteIndex
+            val card = col().apply {
+                background = cardBg(if (selected) panel2 else panel, 18)
+                setPadding(dp(15), dp(14), dp(15), dp(14))
+            }
+            card.addView(txt(option.label + if (selected) "  •  ВЫБРАН" else "", 13f, white, true))
+            card.addView(txt("%.1f км".format(Locale.US, option.distanceKm), 25f, white, true))
+            card.addView(txt(if (h > 0) "В пути: $h ч $m мин" else "В пути: $m мин", 13f, muted))
+            card.addView(txt("Грузовой профиль: %.1f т · %.1f м · %.2f м".format(
+                profileNumber("truck_mass", 40.0), profileNumber("truck_height", 4.0),
+                profileNumber("truck_width", 2.55)), 10f, muted))
+            if (adr) card.addView(txt("ADR учтён в запросе маршрута", 10f, muted))
+            option.instructions.forEachIndexed { n, step -> card.addView(txt("${n + 1}. $step", 11f, muted)) }
+            if (selected) {
+                card.addView(primary("В путь") {
+                    selectedRouteIndex = index
+                    applySelectedRoute()
+                    showRouteOnMap()
+                })
+            } else {
+                card.addView(secondary("Выбрать этот маршрут") {
+                    selectedRouteIndex = index
+                    applySelectedRoute()
+                    showRoutePreview(adr)
+                })
+            }
+            b.addView(card, match().apply { bottomMargin = dp(10) })
+        }
+        b.addView(note("Маршруты рассчитаны по данным OpenStreetMap. Проверяйте дорожные знаки, ограничения по высоте, массе и допуску грузовиков."))
         b.addView(secondary("Изменить пункт назначения") { showRouteMenu() })
         showPage(b)
     }
-
     private fun showRouteOnMap() {
         showHome()
         mapView.getMapAsync { map ->
