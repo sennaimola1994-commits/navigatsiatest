@@ -211,8 +211,8 @@ class MainActivity : Activity() {
         topPanel.addView(brandText, LinearLayout.LayoutParams(0, -2, 1f))
         topPanel.addView(label("●  GPS", 10f, accentColor, true))
         homeContent.addView(topPanel, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP
+            if (wideLayout) dp(300) else FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START
         ).apply { setMargins(dp(10), dp(8), dp(10), 0) })
 
         // Compact instrument cluster, inspired by the reference dashboard.
@@ -250,7 +250,7 @@ class MainActivity : Activity() {
         homeContent.addView(instrumentPanel, FrameLayout.LayoutParams(
             if (wideLayout) dp(190) else dp(158), FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.TOP or Gravity.END
-        ).apply { setMargins(0, dp(62), dp(10), 0) })
+        ).apply { setMargins(0, dp(if (wideLayout) 8 else 62), dp(10), 0) })
 
         // The dock is deliberately compact on phones so the map remains the main surface.
         val bottomPanel = LinearLayout(this).apply {
@@ -345,9 +345,13 @@ class MainActivity : Activity() {
         bottomPanel.addView(quickActions, LinearLayout.LayoutParams(-1, dp(60)))
 
         homeContent.addView(bottomPanel, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.BOTTOM
-        ).apply { setMargins(dp(8), 0, dp(8), dp(7)) })
+            if (wideLayout) dp(260) else FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            if (wideLayout) Gravity.END or Gravity.BOTTOM else Gravity.BOTTOM
+        ).apply {
+            if (wideLayout) setMargins(0, dp(62), dp(8), dp(8))
+            else setMargins(dp(8), 0, dp(8), dp(7))
+        })
 
         // GPS coordinates remain available from the compact status chip.
         locationInfo = TextView(this).apply {
@@ -670,7 +674,7 @@ class MainActivity : Activity() {
                 }
                 val data = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
                 val features = data.optJSONArray("features") ?: JSONArray()
-                if (features.length() == 0) throw IllegalArgumentException("Адрес не найден. Уточните город и улицу.")
+                if (features.length() == 0) throw IllegalArgumentException("Адрес не найден. Проверьте город, улицу и индекс.")
                 val f = features.getJSONObject(0)
                 val xy = f.getJSONObject("geometry").getJSONArray("coordinates")
                 val point = LatLng(xy.getDouble(1), xy.getDouble(0))
@@ -679,7 +683,15 @@ class MainActivity : Activity() {
                     p.optString("postcode"), p.optString("city").ifBlank { p.optString("name") },
                     p.optString("country")).filter { it.isNotBlank() && it != "null" }.joinToString(", ").ifBlank { address }
                 runOnUiThread { calculateTruckRoute(point, label) }
-            } catch (e: Exception) { runOnUiThread { toast(e.message ?: "Ошибка поиска адреса") } }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Не удалось найти адрес")
+                        .setMessage(e.message ?: "Проверьте интернет-соединение и адрес.")
+                        .setPositiveButton("Понятно", null)
+                        .show()
+                }
+            }
             finally { c?.disconnect() }
         }.start()
     }
@@ -691,7 +703,11 @@ class MainActivity : Activity() {
 
     private fun calculateTruckRoute(destination: LatLng, label: String) {
         val origin = lastKnownLocation ?: latestNavigationFix
-        if (origin == null) { toast("Ожидаю GPS. Включите геолокацию и дождитесь определения позиции."); return }
+        if (origin == null) {
+            toast("Адрес найден, но GPS ещё не определён. Включите геолокацию и подождите фикса.")
+            ensureLocationPermission()
+            return
+        }
         val prefs = getPreferences(0)
         val mass = profileNumber("truck_mass", 40.0)
         val heightText = prefs.getString("truck_height", "4,0 м") ?: "4,0 м"
