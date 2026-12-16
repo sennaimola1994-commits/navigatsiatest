@@ -1,10 +1,17 @@
 package pl.trucknavipl.app
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.content.Context
+import java.util.Locale
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
@@ -25,6 +32,37 @@ class MainActivity : Activity() {
     private val mutedColor = Color.rgb(164, 190, 211)
 
     private lateinit var mapView: MapView
+    private lateinit var speedValueView: TextView
+    private lateinit var locationManager: LocationManager
+    private var lastLocation: Location? = null
+    private var firstGpsFix = false
+    private var permissionRequested = false
+
+    private val locationListener = object : LocationListener {
+        override fun onLocationChanged(location: Location) {
+            lastLocation = location
+            speedValueView.text = if (location.hasSpeed()) {
+                String.format(Locale.getDefault(), "%.0f", location.speed * 3.6f)
+            } else {
+                "—"
+            }
+
+            if (!firstGpsFix) {
+                firstGpsFix = true
+                mapView.getMapAsync { map ->
+                    map.animateCamera(
+                        org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(
+                            LatLng(location.latitude, location.longitude), 14.0
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    companion object {
+        private const val LOCATION_PERMISSION_REQUEST = 410
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -72,9 +110,7 @@ class MainActivity : Activity() {
             background = rounded(Color.rgb(20, 48, 70), 12)
             setPadding(dp(8), dp(7), dp(8), dp(7))
         }
-        lanes.addView(lane("↖", "A2"))
-        lanes.addView(lane("↑", "прямо"))
-        lanes.addView(lane("↗", "съезд"))
+        lanes.addView(label("Нет активного маршрута", 12f, mutedColor, true))
         guidanceRow.addView(lanes, LinearLayout.LayoutParams(0, dp(64), 1f))
 
         val speedCard = LinearLayout(this).apply {
@@ -83,18 +119,19 @@ class MainActivity : Activity() {
             background = rounded(Color.rgb(20, 48, 70), 12)
             setPadding(dp(12), dp(5), dp(12), dp(5))
         }
+        speedValueView = label("—", 27f, Color.WHITE, true)
         val currentSpeed = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
         }
-        currentSpeed.addView(label("--", 27f, Color.WHITE, true))
+        currentSpeed.addView(speedValueView)
         currentSpeed.addView(label("км/ч", 10f, mutedColor))
         val speedLimit = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(dp(12), 0, 0, 0)
         }
-        speedLimit.addView(label("80", 22f, accentColor, true))
+        speedLimit.addView(label("—", 22f, accentColor, true))
         speedLimit.addView(label("лимит", 10f, mutedColor))
         speedCard.addView(currentSpeed)
         speedCard.addView(speedLimit)
@@ -180,9 +217,12 @@ class MainActivity : Activity() {
             elevation = dp(8).toFloat()
             setOnClickListener {
                 mapView.getMapAsync { map ->
+                    val location = lastLocation
                     map.animateCamera(
                         org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(
-                            LatLng(51.9194, 19.1451), 6.0
+                            if (location != null) LatLng(location.latitude, location.longitude)
+                            else LatLng(51.9194, 19.1451),
+                            if (location != null) 14.0 else 6.0
                         )
                     )
                 }
@@ -195,6 +235,7 @@ class MainActivity : Activity() {
         )
 
         setContentView(root)
+        locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
 
         mapView.getMapAsync { map ->
             map.setStyle("https://tiles.openfreemap.org/styles/liberty")
@@ -279,9 +320,64 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         mapView.onResume()
+        startLocationUpdates()
+    }
+
+    private fun startLocationUpdates() {
+        val fineGranted = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        val coarseGranted = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+
+        if (!fineGranted && !coarseGranted) {
+            if (!permissionRequested) {
+                permissionRequested = true
+                requestPermissions(
+                    arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    ),
+                    LOCATION_PERMISSION_REQUEST
+                )
+            }
+            return
+        }
+
+        val provider = when {
+            fineGranted && locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER) ->
+                LocationManager.GPS_PROVIDER
+            locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER) ->
+                LocationManager.NETWORK_PROVIDER
+            else -> null
+        } ?: return
+
+        try {
+            locationManager.requestLocationUpdates(provider, 1000L, 0f, locationListener)
+            locationManager.getLastKnownLocation(provider)?.let { locationListener.onLocationChanged(it) }
+        } catch (_: SecurityException) {
+            // Permission may have been revoked while the activity was running.
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == LOCATION_PERMISSION_REQUEST &&
+            grantResults.any { it == PackageManager.PERMISSION_GRANTED }
+        ) {
+            startLocationUpdates()
+        } else if (requestCode == LOCATION_PERMISSION_REQUEST) {
+            Toast.makeText(this, "Для скорости и GPS-позиции разрешите доступ к геолокации", Toast.LENGTH_LONG).show()
+        }
     }
 
     override fun onPause() {
+        if (::locationManager.isInitialized) {
+            locationManager.removeUpdates(locationListener)
+        }
         mapView.onPause()
         super.onPause()
     }
