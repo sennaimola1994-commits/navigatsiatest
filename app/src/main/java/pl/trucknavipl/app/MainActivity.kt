@@ -48,7 +48,13 @@ import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.annotations.Marker
 import org.maplibre.android.annotations.MarkerOptions
+import org.maplibre.android.annotations.Polyline
+import org.maplibre.android.annotations.PolylineOptions
 import org.maplibre.android.annotations.IconFactory
+import org.maplibre.android.camera.CameraUpdateFactory
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 
 class MainActivity : Activity() {
 
@@ -70,6 +76,11 @@ class MainActivity : Activity() {
     private lateinit var homeContent: FrameLayout
     private var mapPickerCoordinates: TextView? = null
     private var selectedPoint = LatLng(52.2297, 21.0122)
+    private var activeRoutePolyline: Polyline? = null
+    private var activeRoutePoints: List<LatLng> = emptyList()
+    private var activeRouteDistanceKm = 0.0
+    private var activeRouteDurationSeconds = 0.0
+    private var activeRouteDestination = ""
     private var driverLogin = ""
     private var driverName = ""
     private val companies = mutableListOf<Company>()
@@ -513,6 +524,11 @@ class MainActivity : Activity() {
         truckProfileChoice(b, "Длина прицепа / полуприцепа", "trailer_length",
             listOf("Нет прицепа", "7,2 м", "8,0 м", "10,0 м", "12,0 м", "13,6 м", "15,0 м", "16,5 м", "18,75 м", "Другое"),
             "13,6 м")
+        truckProfileChoice(b, "Общая длина транспортного средства", "truck_total_length",
+            listOf("6,0 м", "7,5 м", "10,0 м", "12,0 м", "16,5 м", "18,75 м", "20,0 м", "25,25 м"), "16,5 м")
+        truckProfileChoice(b, "Количество осей", "truck_axle_count", listOf("2", "3", "4", "5", "6", "7", "8"), "5")
+        truckProfileChoice(b, "Максимальная нагрузка на одну ось", "truck_axle_load",
+            listOf("7,5 т", "8,0 т", "9,0 т", "10,0 т", "11,5 т"), "9,0 т")
         truckProfileChoice(b, "Высота транспортного средства", "truck_height",
             listOf("До 3,0 м", "3,0–3,5 м", "3,5–4,0 м", "4,0 м", "Другая"),
             "4,0 м")
@@ -580,55 +596,185 @@ class MainActivity : Activity() {
     }
 
     private fun showAddress() {
-        val b = page("Ввести адрес", "Введите полный адрес пункта назначения") { showRouteMenu() }
+        val b = page("Ввести адрес", "Укажите адрес назначения") { showRouteMenu() }
         val country = field(b, "Страна", "Polska")
         val postal = field(b, "Почтовый индекс", "")
         val city = field(b, "Город", "")
         val street = field(b, "Улица", "")
         val house = field(b, "Номер дома", "")
-        b.addView(note("Язык клавиатуры переключается стандартной кнопкой глобуса на клавиатуре Android."))
-        b.addView(primary("Найти адрес") {
+        b.addView(note("Адрес будет преобразован в координаты, затем построим грузовой маршрут от вашего GPS."))
+        b.addView(primary("Найти адрес и построить маршрут") {
             if (city.text.isBlank() || street.text.isBlank()) toast("Укажите город и улицу")
-            else {
-                val address = listOf(country.text, postal.text, city.text, street.text, house.text)
-                    .map { it.toString().trim() }.filter { it.isNotBlank() }.joinToString(", ")
-                showAddressResult(address)
-            }
+            else geocodeAddressAndRoute(listOf(street.text, house.text, postal.text, city.text, country.text)
+                .map { it.toString().trim() }.filter { it.isNotBlank() }.joinToString(", "))
         })
         b.addView(secondary("Назад") { showRouteMenu() })
         showPage(b)
     }
 
     private fun showAddressResult(address: String) {
-        val b = page("Проверка адреса", "Проверьте пункт назначения") { showAddress() }
-        b.addView(info("Введённый адрес", address))
-        b.addView(note("Автоматическое определение координат по адресу будет подключено через сервис геокодирования."))
-        b.addView(primary("Добавить адрес в базу предприятий") { showAddCompany(address) })
-        b.addView(secondary("Изменить адрес") { showAddress() })
-        b.addView(secondary("Назад") { showRouteMenu() })
-        showPage(b)
+        geocodeAddressAndRoute(address)
     }
 
     private fun showCoordinates() {
-        val b = page("GPS-координаты", "Введите широту и долготу") { showRouteMenu() }
+        val b = page("GPS-координаты", "Введите широту и долготу пункта назначения") { showRouteMenu() }
         val lat = field(b, "Широта (Latitude)", "")
         lat.inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
         val lon = field(b, "Долгота (Longitude)", "")
         lon.inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
         b.addView(secondary("Вставить из буфера обмена") {
-            val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
             val value = if (cm.hasPrimaryClip()) cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty() else ""
             val p = value.split(",", ";", " ").map { it.trim() }.filter { it.isNotBlank() }
             if (p.size >= 2) { lat.setText(p[0]); lon.setText(p[1]) } else toast("Координаты не найдены в буфере")
         })
-        b.addView(primary("Показать на карте") {
-            val x = lat.text.toString().toDoubleOrNull()
-            val y = lon.text.toString().toDoubleOrNull()
+        b.addView(primary("Построить маршрут") {
+            val x = lat.text.toString().replace(',', '.').toDoubleOrNull()
+            val y = lon.text.toString().replace(',', '.').toDoubleOrNull()
             if (x == null || y == null || x !in -90.0..90.0 || y !in -180.0..180.0) toast("Проверьте координаты")
-            else { selectedPoint = LatLng(x, y); showMapPicker() }
+            else calculateTruckRoute(LatLng(x, y), "%.6f, %.6f".format(Locale.US, x, y))
         })
         b.addView(secondary("Назад") { showRouteMenu() })
         showPage(b)
+    }
+
+    private fun geocodeAddressAndRoute(address: String) {
+        toast("Ищем адрес…")
+        Thread {
+            var c: HttpURLConnection? = null
+            try {
+                val q = URLEncoder.encode(address, "UTF-8")
+                c = (URL("https://photon.komoot.io/api/?q=$q&limit=1&lang=pl").openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 12000; readTimeout = 15000
+                    setRequestProperty("User-Agent", "TruckersPolska/1.0 (Android)")
+                    setRequestProperty("Accept", "application/json")
+                }
+                val data = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+                val features = data.optJSONArray("features") ?: JSONArray()
+                if (features.length() == 0) throw IllegalArgumentException("Адрес не найден. Уточните город и улицу.")
+                val f = features.getJSONObject(0)
+                val xy = f.getJSONObject("geometry").getJSONArray("coordinates")
+                val point = LatLng(xy.getDouble(1), xy.getDouble(0))
+                val p = f.optJSONObject("properties") ?: JSONObject()
+                val label = listOf(p.optString("street"), p.optString("housenumber"),
+                    p.optString("postcode"), p.optString("city").ifBlank { p.optString("name") },
+                    p.optString("country")).filter { it.isNotBlank() && it != "null" }.joinToString(", ").ifBlank { address }
+                runOnUiThread { calculateTruckRoute(point, label) }
+            } catch (e: Exception) { runOnUiThread { toast(e.message ?: "Ошибка поиска адреса") } }
+            finally { c?.disconnect() }
+        }.start()
+    }
+
+    private fun profileNumber(key: String, fallback: Double): Double {
+        val raw = getPreferences(0).getString(key, null) ?: return fallback
+        return Regex("-?\\d+(?:[.,]\\d+)?").find(raw)?.value?.replace(',', '.')?.toDoubleOrNull() ?: fallback
+    }
+
+    private fun calculateTruckRoute(destination: LatLng, label: String) {
+        val origin = lastKnownLocation ?: latestNavigationFix
+        if (origin == null) { toast("Ожидаю GPS. Включите геолокацию и дождитесь определения позиции."); return }
+        val prefs = getPreferences(0)
+        val mass = profileNumber("truck_mass", 40.0)
+        val heightText = prefs.getString("truck_height", "4,0 м") ?: "4,0 м"
+        val widthText = prefs.getString("truck_width", "2,55 м") ?: "2,55 м"
+        val height = if (heightText.contains("До 3")) 3.0 else if (heightText.contains("3,0–3,5")) 3.5 else if (heightText.contains("3,5–4,0")) 4.0 else 4.0
+        val width = if (widthText.contains("До 2,3")) 2.3 else if (widthText.contains("2,3–2,5")) 2.5 else if (widthText.contains("2,5–2,55")) 2.55 else 2.55
+        val adr = (prefs.getString("truck_adr", "Нет ADR") ?: "Нет ADR").contains("Есть")
+        val request = JSONObject().put("locations", JSONArray()
+            .put(JSONObject().put("lat", origin.latitude).put("lon", origin.longitude))
+            .put(JSONObject().put("lat", destination.latitude).put("lon", destination.longitude)))
+            .put("costing", "truck")
+            .put("costing_options", JSONObject().put("truck", JSONObject()
+                .put("height", height).put("width", width)
+                .put("length", profileNumber("truck_total_length", 16.5))
+                .put("weight", mass).put("axle_load", profileNumber("truck_axle_load", 9.0))
+                .put("axle_count", profileNumber("truck_axle_count", 5.0).toInt())
+                .put("hazmat", adr).put("use_truck_route", 0.8)))
+            .put("units", "kilometers").put("directions_type", "maneuvers").put("shape_format", "polyline6")
+        toast("Рассчитываем грузовой маршрут…")
+        Thread {
+            var c: HttpURLConnection? = null
+            try {
+                c = (URL("https://valhalla1.openstreetmap.de/route").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"; connectTimeout = 15000; readTimeout = 30000; doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    setRequestProperty("User-Agent", "TruckersPolska/1.0 (Android)")
+                }
+                c.outputStream.use { it.write(request.toString().toByteArray(Charsets.UTF_8)) }
+                val status = c.responseCode
+                val stream = if (status in 200..299) c.inputStream else c.errorStream
+                val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                if (status !in 200..299) throw IllegalStateException("Маршрутизатор вернул HTTP $status")
+                val trip = JSONObject(body).getJSONObject("trip")
+                val leg = trip.getJSONArray("legs").getJSONObject(0)
+                val points = decodePolyline6(leg.getString("shape"))
+                val summary = trip.optJSONObject("summary") ?: leg.optJSONObject("summary") ?: JSONObject()
+                val steps = leg.optJSONArray("maneuvers") ?: JSONArray()
+                val instructions = (0 until minOf(steps.length(), 4)).map { steps.getJSONObject(it).optString("instruction") }
+                    .filter { it.isNotBlank() }
+                runOnUiThread {
+                    activeRoutePoints = points
+                    activeRouteDistanceKm = summary.optDouble("length", 0.0)
+                    activeRouteDurationSeconds = summary.optDouble("time", 0.0)
+                    activeRouteDestination = label
+                    showRoutePreview(instructions, adr)
+                }
+            } catch (e: Exception) { runOnUiThread { toast(e.message ?: "Не удалось построить маршрут") } }
+            finally { c?.disconnect() }
+        }.start()
+    }
+
+    private fun decodePolyline6(encoded: String): List<LatLng> {
+        val points = mutableListOf<LatLng>()
+        var i = 0; var lat = 0; var lon = 0
+        while (i < encoded.length) {
+            var shift = 0; var result = 0; var b: Int
+            do { if (i >= encoded.length) throw IllegalArgumentException("Повреждён маршрут")
+                b = encoded[i++].code - 63; result = result or ((b and 31) shl shift); shift += 5
+            } while (b >= 32)
+            lat += if ((result and 1) != 0) (result shr 1).inv() else result shr 1
+            shift = 0; result = 0
+            do { if (i >= encoded.length) throw IllegalArgumentException("Повреждён маршрут")
+                b = encoded[i++].code - 63; result = result or ((b and 31) shl shift); shift += 5
+            } while (b >= 32)
+            lon += if ((result and 1) != 0) (result shr 1).inv() else result shr 1
+            points.add(LatLng(lat / 1e6, lon / 1e6))
+        }
+        return points
+    }
+
+    private fun showRoutePreview(instructions: List<String>, adr: Boolean) {
+        val h = (activeRouteDurationSeconds / 3600).toInt()
+        val m = ((activeRouteDurationSeconds % 3600) / 60).toInt()
+        val b = page("Маршрут рассчитан", activeRouteDestination) { showRouteMenu() }
+        val card = col().apply { background = cardBg(panel, 18); setPadding(dp(16), dp(16), dp(16), dp(16)) }
+        card.addView(txt("%.1f км".format(Locale.US, activeRouteDistanceKm), 28f, white, true))
+        card.addView(txt(if (h > 0) "В пути: $h ч $m мин" else "В пути: $m мин", 14f, muted))
+        card.addView(txt("Грузовой профиль: масса %.1f т · высота %.1f м · ширина %.2f м".format(
+            profileNumber("truck_mass", 40.0), profileNumber("truck_height", 4.0), profileNumber("truck_width", 2.55)), 11f, muted))
+        if (adr) card.addView(txt("ADR: передан признак опасного груза", 11f, muted))
+        b.addView(card, match())
+        instructions.forEachIndexed { n, step -> b.addView(info("Манёвр " + (n + 1), step)) }
+        b.addView(note("Данные OpenStreetMap могут быть неполными или устаревшими. Проверяйте знаки и официальные ограничения. Расчёт не гарантирует юридическую допустимость проезда."))
+        b.addView(primary("Показать маршрут на карте") { showRouteOnMap() })
+        b.addView(secondary("Изменить пункт назначения") { showRouteMenu() })
+        showPage(b)
+    }
+
+    private fun showRouteOnMap() {
+        showHome()
+        mapView.getMapAsync { map ->
+            activeRoutePolyline?.let { try { map.removePolyline(it) } catch (_: Exception) {} }
+            if (activeRoutePoints.size < 2) return@getMapAsync
+            activeRoutePolyline = map.addPolyline(PolylineOptions().addAll(activeRoutePoints)
+                .color(Color.rgb(235, 236, 238)).width(dp(5).toFloat()))
+            try {
+                val bounds = org.maplibre.android.geometry.LatLngBounds.Builder().apply {
+                    activeRoutePoints.forEach { include(it) }
+                }.build()
+                map.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, dp(56)))
+            } catch (_: Exception) { map.animateCamera(CameraUpdateFactory.newLatLngZoom(activeRoutePoints.last(), 12.0)) }
+        }
     }
 
     private fun showMapPicker() {
@@ -673,8 +819,8 @@ class MainActivity : Activity() {
         bottom.addView(txt("Коснитесь карты, чтобы выбрать точку", 13f, muted))
         mapPickerCoordinates = txt("%.5f, %.5f".format(selectedPoint.latitude, selectedPoint.longitude), 14f, white, true)
         bottom.addView(mapPickerCoordinates)
-        bottom.addView(primary("Подтвердить точку") {
-            showAddressResult("%.6f, %.6f".format(selectedPoint.latitude, selectedPoint.longitude))
+        bottom.addView(primary("Построить маршрут сюда") {
+            calculateTruckRoute(selectedPoint, "%.6f, %.6f".format(Locale.US, selectedPoint.latitude, selectedPoint.longitude))
         })
         root.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(12), 0, dp(12), dp(12)) })
     }
