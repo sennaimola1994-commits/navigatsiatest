@@ -173,161 +173,191 @@ class MainActivity : Activity() {
             FrameLayout.LayoutParams(dp(64), dp(64), Gravity.CENTER)
         )
 
-        // Landscape phones and tablets use compact horizontal navigation bars to maximize map area.
-        val tabletLayout = resources.configuration.smallestScreenWidthDp >= 600 ||
-            resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        // COMMAND DASHBOARD: keep the existing MapLibre map and navigation logic,
+        // while replacing only the visual layer with a compact truck-cockpit layout.
+        val wideLayout = resources.configuration.orientation ==
+            android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
+            resources.configuration.smallestScreenWidthDp >= 600
 
         val topPanel = LinearLayout(this).apply {
-            orientation = if (tabletLayout) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(if (tabletLayout) 8 else 14), dp(if (tabletLayout) 4 else 12),
-                dp(if (tabletLayout) 8 else 14), dp(if (tabletLayout) 4 else 10))
-            background = rounded(panelColor, 18)
+            setPadding(dp(13), dp(9), dp(13), dp(9))
+            background = rounded(Color.rgb(20, 22, 26), 18)
             elevation = dp(8).toFloat()
         }
-
-        val brandRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        brandRow.addView(label("TRUCKERS POLSKA", if (tabletLayout) 15f else 18f, Color.WHITE, true),
-            if (tabletLayout) LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f) else weightParams())
-        brandRow.addView(label("PL  •  GPS", 10f, accentColor, true))
-
-        val guidanceRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val lanes = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = rounded(Color.rgb(48, 52, 59), 12)
-            setPadding(dp(6), dp(if (tabletLayout) 3 else 7), dp(6), dp(if (tabletLayout) 3 else 7))
-        }
-        lanes.addView(lane("↖", "A2"))
-        lanes.addView(lane("↑", "прямо"))
-        lanes.addView(lane("↗", "съезд"))
-        guidanceRow.addView(lanes, LinearLayout.LayoutParams(0, dp(if (tabletLayout) 42 else 64), 1f))
-
-        val speedCard = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+        val brandMark = TextView(this).apply {
+            text = "TP"
+            textSize = 17f
+            typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
+            setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            background = rounded(Color.rgb(48, 52, 59), 12)
-            setPadding(dp(10), dp(3), dp(10), dp(3))
+            background = rounded(Color.rgb(48, 51, 57), 11)
         }
-        val currentSpeed = LinearLayout(this).apply {
+        topPanel.addView(brandMark, LinearLayout.LayoutParams(dp(38), dp(38)))
+        val brandText = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-        }
-        currentSpeed.addView(label("--", if (tabletLayout) 22f else 27f, Color.WHITE, true))
-        currentSpeed.addView(label("км/ч", 9f, mutedColor))
-        val speedLimit = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
             setPadding(dp(10), 0, 0, 0)
         }
-        speedLimit.addView(label("80", if (tabletLayout) 19f else 22f, accentColor, true))
-        speedLimit.addView(label("лимит", 9f, mutedColor))
-        speedCard.addView(currentSpeed)
-        speedCard.addView(speedLimit)
-        val speedParams = LinearLayout.LayoutParams(dp(if (tabletLayout) 112 else 142), dp(if (tabletLayout) 42 else 64))
-        speedParams.setMargins(dp(8), 0, 0, 0)
-        guidanceRow.addView(speedCard, speedParams)
+        brandText.addView(label("TRUCKERS POLSKA", 12f, white, true).apply {
+            gravity = Gravity.START
+            letterSpacing = 0.08f
+        })
+        brandText.addView(label("COMMAND  •  NAVIGATION", 8f, mutedColor, true).apply {
+            gravity = Gravity.START
+            letterSpacing = 0.12f
+            setPadding(0, dp(2), 0, 0)
+        })
+        topPanel.addView(brandText, LinearLayout.LayoutParams(0, -2, 1f))
+        topPanel.addView(label("●  GPS", 10f, accentColor, true))
+        homeContent.addView(topPanel, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP
+        ).apply { setMargins(dp(10), dp(8), dp(10), 0) })
 
-        if (tabletLayout) {
-            topPanel.addView(brandRow, LinearLayout.LayoutParams(dp(145), LinearLayout.LayoutParams.WRAP_CONTENT))
-            topPanel.addView(guidanceRow, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        } else {
-            topPanel.addView(brandRow)
-            topPanel.addView(View(this), LinearLayout.LayoutParams(1, dp(9)))
-            topPanel.addView(guidanceRow)
-        }
-
-        homeContent.addView(
-            topPanel,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP
-            ).apply { setMargins(dp(if (tabletLayout) 8 else 12), dp(if (tabletLayout) 8 else 12),
-                dp(if (tabletLayout) 8 else 12), 0) }
-        )
-
-        // Phone: stacked route card. Tablet: route data and shortcuts share one row.
-        val bottomPanel = LinearLayout(this).apply {
-            orientation = if (tabletLayout) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        // Compact instrument cluster, inspired by the reference dashboard.
+        val instrumentPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = rounded(panelColor, 20)
-            setPadding(dp(if (tabletLayout) 8 else 14), dp(if (tabletLayout) 4 else 13),
-                dp(if (tabletLayout) 8 else 14), dp(if (tabletLayout) 4 else 12))
-            elevation = dp(10).toFloat()
+            background = rounded(Color.rgb(25, 27, 32), 17)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            elevation = dp(9).toFloat()
         }
-
-        val routeInfo = LinearLayout(this).apply {
+        val speedBlock = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+        }
+        speedBlock.addView(label("--", 29f, white, true))
+        speedBlock.addView(label("KM/H", 9f, mutedColor, true))
+        instrumentPanel.addView(speedBlock, LinearLayout.LayoutParams(dp(66), -2))
+        instrumentPanel.addView(View(this).apply {
+            setBackgroundColor(Color.rgb(74, 77, 84))
+        }, LinearLayout.LayoutParams(dp(1), dp(38)).apply {
+            setMargins(dp(8), 0, dp(12), 0)
+        })
+        val instrumentData = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val destinationRow = LinearLayout(this).apply {
+        instrumentData.addView(label("CRUISE CONTROL", 9f, mutedColor, true).apply {
+            gravity = Gravity.START
+        })
+        instrumentData.addView(label("Ожидание данных", 11f, white, true).apply {
+            gravity = Gravity.START
+            setPadding(0, dp(3), 0, 0)
+        })
+        instrumentPanel.addView(instrumentData, LinearLayout.LayoutParams(0, -2, 1f))
+        homeContent.addView(instrumentPanel, FrameLayout.LayoutParams(
+            if (wideLayout) dp(190) else dp(158), FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.END
+        ).apply { setMargins(0, dp(62), dp(10), 0) })
+
+        // The dock is deliberately compact on phones so the map remains the main surface.
+        val bottomPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(Color.rgb(23, 25, 29), 20)
+            setPadding(dp(12), dp(11), dp(12), dp(9))
+            elevation = dp(12).toFloat()
+        }
+        val routeHeading = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        destinationRow.addView(label("МАРШРУТ", 10f, accentColor, true), weightParams())
-        destinationRow.addView(label("Ожидание маршрута", 11f, mutedColor))
-        routeInfo.addView(destinationRow)
+        routeHeading.addView(label("ROUTE DATA", 10f, accentColor, true).apply {
+            gravity = Gravity.START
+            letterSpacing = 0.12f
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        routeHeading.addView(label("●  READY", 9f, mutedColor, true))
+        bottomPanel.addView(routeHeading)
+
+        val destination = label("Ожидание маршрута", 13f, white, true).apply {
+            gravity = Gravity.START
+            setPadding(0, dp(5), 0, dp(8))
+        }
+        bottomPanel.addView(destination)
 
         val metrics = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(if (tabletLayout) 7 else 12), 0, dp(if (tabletLayout) 7 else 12))
+            background = rounded(Color.rgb(35, 38, 44), 13)
+            setPadding(dp(5), dp(8), dp(5), dp(8))
         }
-        metrics.addView(metric("-- км", "до пункта"), weightParams())
-        metrics.addView(metric("--:--", "в пути"), weightParams())
-        metrics.addView(metric("--:--", "прибытие"), weightParams())
-        routeInfo.addView(metrics)
-
-        if (tabletLayout) {
-            bottomPanel.addView(routeInfo, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f))
-        } else {
-            bottomPanel.addView(routeInfo)
+        listOf(
+            Triple("-- km", "DISTANCE", 1f),
+            Triple("--:--", "TRAVEL TIME", 1f),
+            Triple("--:--", "ARRIVAL", 1f)
+        ).forEach { item ->
+            val cell = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+            }
+            cell.addView(label(item.first, 16f, white, true))
+            cell.addView(label(item.second, 8f, mutedColor, true).apply {
+                setPadding(0, dp(2), 0, 0)
+            })
+            metrics.addView(cell, LinearLayout.LayoutParams(0, -2, item.third))
         }
+        bottomPanel.addView(metrics)
 
-        val separator = View(this).apply { setBackgroundColor(Color.rgb(75, 78, 84)) }
-        bottomPanel.addView(separator, if (tabletLayout)
-            LinearLayout.LayoutParams(dp(1), dp(42)).apply { setMargins(dp(10), 0, dp(10), 0) }
-        else LinearLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(1)))
+        bottomPanel.addView(View(this).apply {
+            setBackgroundColor(Color.rgb(61, 64, 71))
+        }, LinearLayout.LayoutParams(-1, dp(1)).apply {
+            topMargin = dp(9)
+            bottomMargin = dp(7)
+        })
 
-        val actions = LinearLayout(this).apply {
+        val quickActions = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        val actionRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(if (tabletLayout) 0 else 0, if (tabletLayout) 0 else dp(10), 0, 0)
+            gravity = Gravity.CENTER_VERTICAL
         }
-        actions.addView(action("⌕", "Маршрут") { showRouteMenu() }, weightParams())
-        actions.addView(action("P", "Паркинг") { showComingSoon("Поиск парковок") }, weightParams())
-        actions.addView(action("⛽", "Топливо") { showComingSoon("Поиск заправок") }, weightParams())
-        actions.addView(action("☰", "Меню") { showMainMenu() }, weightParams())
-        bottomPanel.addView(actions, if (tabletLayout)
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        else LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-
-        homeContent.addView(
-            bottomPanel,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM
-            ).apply { setMargins(dp(if (tabletLayout) 6 else 12), 0, dp(if (tabletLayout) 6 else 12),
-                dp(if (tabletLayout) 4 else 12)) }
+        val dashboardActions = listOf(
+            Triple("⌕", "ROUTE", { showRouteMenu() }),
+            Triple("P", "PARKING", { showComingSoon("Поиск парковок") }),
+            Triple("⛽", "FUEL", { showComingSoon("Поиск заправок") }),
+            Triple("⚠", "HAZARDS", { showComingSoon("Предупреждения") }),
+            Triple("◉", "CAMERA", { showComingSoon("Камера") }),
+            Triple("⚙", "SETUP", { showMainMenu() })
         )
+        dashboardActions.forEach { item ->
+            val tile = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                background = rounded(Color.rgb(39, 42, 48), 12)
+                setPadding(dp(11), dp(7), dp(11), dp(7))
+                isClickable = true
+                isFocusable = true
+                contentDescription = item.second
+                setOnClickListener { item.third() }
+            }
+            tile.addView(label(item.first, 20f, white, true))
+            tile.addView(label(item.second, 8f, mutedColor, true).apply {
+                setPadding(0, dp(3), 0, 0)
+            })
+            actionRow.addView(tile, LinearLayout.LayoutParams(dp(66), dp(58)).apply {
+                setMargins(0, 0, dp(7), 0)
+            })
+        }
+        quickActions.addView(actionRow)
+        bottomPanel.addView(quickActions, LinearLayout.LayoutParams(-1, dp(60)))
 
-        // Индикатор состояния GPS и координат текущего местоположения.
+        homeContent.addView(bottomPanel, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM
+        ).apply { setMargins(dp(8), 0, dp(8), dp(7)) })
+
+        // GPS coordinates remain available from the compact status chip.
         locationInfo = TextView(this).apply {
             text = "GPS  •  ПОИСК СИГНАЛА"
-            textSize = 11f
+            textSize = 9f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            setPadding(dp(12), dp(9), dp(12), dp(9))
-            background = rounded(Color.rgb(31, 34, 39), 12)
+            setPadding(dp(9), dp(7), dp(9), dp(7))
+            background = rounded(Color.rgb(31, 34, 39), 10)
             elevation = dp(7).toFloat()
             isClickable = true
             isFocusable = true
@@ -348,49 +378,39 @@ class MainActivity : Activity() {
         homeContent.addView(locationInfo, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.TOP or Gravity.END
-        ).apply { setMargins(0, dp(if (tabletLayout) 58 else 140), dp(14), 0) })
+        ).apply { setMargins(0, dp(112), dp(10), 0) })
 
-        // Кнопка центрирования карты.
+        // Floating map recenter control, styled as a cockpit control.
         val recenter = TextView(this).apply {
             text = "◎"
-            textSize = 27f
+            textSize = 25f
             gravity = Gravity.CENTER
             setTextColor(accentColor)
-            background = rounded(panelColor, 16)
+            background = rounded(Color.rgb(28, 30, 35), 15)
             elevation = dp(8).toFloat()
             setOnClickListener {
                 mapView.getMapAsync { map ->
-                    // Restore the live navigation state, not just the map center.
                     val location = lastKnownLocation ?: latestNavigationFix
                     if (location == null) {
                         Toast.makeText(this@MainActivity, "Ожидаю сигнал GPS", Toast.LENGTH_SHORT).show()
                         return@getMapAsync
                     }
-
                     navigationFollowEnabled = true
                     navigationDisplayLatitude = location.latitude
                     navigationDisplayLongitude = location.longitude
                     navigationDisplayBearing = lastHeading
                     lastNavigationFrameMs = SystemClock.elapsedRealtime()
-
-                    // The arrow is a screen-space overlay. Show it immediately,
-                    // without waiting for the next GPS update.
                     locationArrowView?.visibility = View.VISIBLE
                     locationArrowView?.rotation = 0f
                     gpsMarker?.let { map.removeMarker(it) }
                     gpsMarker = null
-
                     val cameraPosition = CameraPosition.Builder()
                         .target(LatLng(location.latitude, location.longitude))
                         .zoom(17.0)
                         .bearing(lastHeading.toDouble())
                         .tilt(45.0)
                         .build()
-                    // Apply the target and zoom immediately. The 60 fps follow loop
-                    // otherwise competes with animateCamera and keeps restoring the old zoom.
-                    map.moveCamera(
-                        org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(cameraPosition)
-                    )
+                    map.moveCamera(org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(cameraPosition))
                     navigationDisplayLatitude = location.latitude
                     navigationDisplayLongitude = location.longitude
                     navigationDisplayBearing = lastHeading
@@ -398,11 +418,10 @@ class MainActivity : Activity() {
                 }
             }
         }
-        homeContent.addView(
-            recenter,
-            FrameLayout.LayoutParams(dp(52), dp(52), Gravity.END or Gravity.CENTER_VERTICAL)
-                .apply { setMargins(0, 0, dp(14), dp(105)) }
-        )
+        homeContent.addView(recenter, FrameLayout.LayoutParams(dp(46), dp(46),
+            Gravity.END or Gravity.CENTER_VERTICAL).apply {
+            setMargins(0, 0, dp(10), dp(150))
+        })
 
         loadData()
         val prefs = getPreferences(0)
