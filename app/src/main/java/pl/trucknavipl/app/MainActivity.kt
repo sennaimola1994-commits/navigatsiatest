@@ -86,6 +86,7 @@ class MainActivity : Activity() {
     private var routePreviewPanel: View? = null
     private var routePreviewHeader: View? = null
     private var navigationGuidancePanel: View? = null
+    private var navigationSummaryPanel: View? = null
     private var navigationActive = false
     private var navigationArrivalSamples = 0
     private var activeRoutePoints: List<LatLng> = emptyList()
@@ -1185,6 +1186,24 @@ class MainActivity : Activity() {
         homeContent.addView(panel, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply {
             setMargins(dp(10), dp(68), dp(10), 0)
         })
+
+        val summary = row().apply {
+            background = cardBg(Color.rgb(20, 23, 29), 17)
+            setPadding(dp(13), dp(10), dp(13), dp(10))
+            elevation = dp(12).toFloat()
+        }
+        fun summaryMetric(caption: String, tagName: String, initial: String): LinearLayout =
+            col().apply {
+                addView(txt(caption, 9f, muted, true))
+                addView(txt(initial, 16f, white, true).apply { tag = tagName })
+            }
+        summary.addView(summaryMetric("ОСТАЛОСЬ", "navigation_remaining", "-- км"), weight())
+        summary.addView(summaryMetric("В ПУТИ", "navigation_time_left", "--"), weight())
+        summary.addView(summaryMetric("ПРИБЫТИЕ", "navigation_eta", "--:--"), weight())
+        navigationSummaryPanel = summary
+        homeContent.addView(summary, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
+            setMargins(dp(10), 0, dp(10), dp(10))
+        })
     }
 
     private fun updateNavigationProgress(location: Location) {
@@ -1201,6 +1220,28 @@ class MainActivity : Activity() {
         Location.distanceBetween(location.latitude, location.longitude, destination.latitude, destination.longitude, destinationDistance)
         if (destinationDistance[0] <= 65f) navigationArrivalSamples++ else navigationArrivalSamples = 0
         if (navigationArrivalSamples >= 3) { finishNavigation(arrived = true); return }
+
+        var remainingMeters = 0.0
+        for (index in nearestIndex until activeRoutePoints.lastIndex) {
+            val a = activeRoutePoints[index]
+            val b = activeRoutePoints[index + 1]
+            val segment = FloatArray(1)
+            Location.distanceBetween(a.latitude, a.longitude, b.latitude, b.longitude, segment)
+            remainingMeters += segment[0]
+        }
+        val remainingKm = remainingMeters / 1000.0
+        val totalKm = activeRouteDistanceKm.coerceAtLeast(0.1)
+        val remainingSeconds = activeRouteDurationSeconds * (remainingKm / totalKm).coerceIn(0.0, 1.0)
+        val eta = java.text.SimpleDateFormat("HH:mm", Locale.getDefault())
+            .format(java.util.Date(System.currentTimeMillis() + (remainingSeconds * 1000).toLong()))
+        val summary = navigationSummaryPanel as? ViewGroup
+        summary?.findViewWithTag<TextView>("navigation_remaining")?.text =
+            "%.1f км".format(Locale.US, remainingKm)
+        summary?.findViewWithTag<TextView>("navigation_time_left")?.text = run {
+            val minutes = (remainingSeconds / 60).toInt()
+            if (minutes >= 60) "${minutes / 60} ч ${minutes % 60} мин" else "$minutes мин"
+        }
+        summary?.findViewWithTag<TextView>("navigation_eta")?.text = eta
 
         val next = routeOptions.getOrNull(selectedRouteIndex)?.maneuvers
             ?.firstOrNull { it.beginShapeIndex > nearestIndex + 2 }
@@ -1227,6 +1268,8 @@ class MainActivity : Activity() {
         navigationArrivalSamples = 0
         navigationGuidancePanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
         navigationGuidancePanel = null
+        navigationSummaryPanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        navigationSummaryPanel = null
         routePreviewPanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
         routePreviewPanel = null
         clearRouteLines()
@@ -1528,6 +1571,8 @@ class MainActivity : Activity() {
         routePreviewHeader = null
         navigationGuidancePanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
         navigationGuidancePanel = null
+        navigationSummaryPanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        navigationSummaryPanel = null
         root.removeAllViews()
         (mapView.parent as? ViewGroup)?.removeView(mapView)
         homeContent.addView(mapView, 0, FrameLayout.LayoutParams(-1, -1))
