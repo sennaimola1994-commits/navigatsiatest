@@ -51,16 +51,6 @@ import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapView
-import org.maplibre.android.style.sources.GeoJsonSource
-import org.maplibre.android.style.layers.LineLayer
-import org.maplibre.android.style.layers.PropertyFactory.lineColor
-import org.maplibre.android.style.layers.PropertyFactory.lineWidth
-import org.maplibre.android.style.layers.PropertyFactory.lineDasharray
-import org.maplibre.android.style.layers.PropertyFactory.lineCap
-import org.maplibre.android.style.layers.PropertyFactory.lineJoin
-import org.maplibre.geojson.Feature
-import org.maplibre.geojson.LineString
-import org.maplibre.geojson.Point
 import org.maplibre.android.maps.Style
 import org.maplibre.android.annotations.Marker
 import org.maplibre.android.annotations.MarkerOptions
@@ -96,13 +86,10 @@ class MainActivity : Activity() {
     private var citySelectionLabel = ""
     private var activeRoutePolyline: Polyline? = null
     private val routePreviewPolylines = mutableListOf<Polyline>()
-    private val routeDashSourceId = "truck-route-dash-source"
-    private val routeDashLayerId = "truck-route-dash-layer"
     private var routePreviewPanel: View? = null
     private var routePreviewHeader: View? = null
     private var navigationGuidancePanel: View? = null
     private var navigationSummaryPanel: View? = null
-    private var mapPointActionsPanel: LinearLayout? = null
     private var turnInfoPanel: LinearLayout? = null
     private var speedLimitBadge: LinearLayout? = null
     private var dashboardMetricsContainer: LinearLayout? = null
@@ -162,7 +149,6 @@ class MainActivity : Activity() {
     private var lastGpsReceivedElapsedMs = 0L
     // User gestures temporarily take control from the GPS follow camera.
     private var navigationFollowEnabled = true
-    private var navigationCameraZoom = 17.5
     // Remember which screen opened the directory so Back returns to that parent.
     private var directoryOpenedFromMainMenu = false
     // Explicit screen history callback: Android Back follows the same parent path as the visible back arrow.
@@ -229,7 +215,7 @@ class MainActivity : Activity() {
 
         homeContent.addView(
             locationArrowView,
-            FrameLayout.LayoutParams(dp(72), dp(72), Gravity.CENTER)
+            FrameLayout.LayoutParams(dp(64), dp(64), Gravity.CENTER)
         )
 
         turnInfoPanel = LinearLayout(this).apply {
@@ -397,7 +383,10 @@ class MainActivity : Activity() {
                     Toast.makeText(this@MainActivity, "Координаты скопированы: $coordinates", Toast.LENGTH_SHORT).show()
                 }
             }
-        }        // GPS details are available from the configurable bottom metrics, not as a top overlay.        locationInfo?.visibility = View.GONE
+        }
+        // GPS details are available from the configurable bottom metrics, not as a top overlay.
+        locationInfo?.visibility = View.GONE
+
         // Floating map recenter control, styled as a cockpit control.
         val recenter = TextView(this).apply {
             text = "◎"
@@ -422,10 +411,9 @@ class MainActivity : Activity() {
                     locationArrowView?.rotation = 0f
                     gpsMarker?.let { map.removeMarker(it) }
                     gpsMarker = null
-                    navigationCameraZoom = 17.5
                     val cameraPosition = CameraPosition.Builder()
                         .target(LatLng(location.latitude, location.longitude))
-                        .zoom(navigationCameraZoom)
+                        .zoom(17.0)
                         .bearing(lastHeading.toDouble())
                         .tilt(45.0)
                         .build()
@@ -523,64 +511,17 @@ class MainActivity : Activity() {
     }
 
     private fun showMapPointActions(point: LatLng) {
-        mapPointActionsPanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
         val coords = String.format(Locale.US, "%.5f, %.5f", point.latitude, point.longitude)
-        val panel = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.rgb(38, 42, 49), Color.rgb(19, 22, 27))).apply {
-                cornerRadius = dp(15).toFloat()
-                setStroke(dp(1), Color.rgb(78, 86, 96))
-            }
-            setPadding(dp(5), dp(4), dp(5), dp(4))
-            elevation = dp(16).toFloat()
-        }
-        fun action(title: String, symbol: String, onClick: () -> Unit): LinearLayout =
-            LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                setPadding(dp(2), dp(2), dp(2), dp(2))
-                isClickable = true
-                isFocusable = true
-                background = rounded(Color.TRANSPARENT, 10)
-                addView(TextView(this@MainActivity).apply {
-                    text = symbol
-                    textSize = 17f
-                    gravity = Gravity.CENTER
-                    setTextColor(Color.rgb(220, 229, 238))
-                })
-                addView(TextView(this@MainActivity).apply {
-                    text = title
-                    textSize = 9f
-                    gravity = Gravity.CENTER
-                    maxLines = 1
-                    setTextColor(Color.rgb(238, 240, 243))
-                    typeface = Typeface.DEFAULT_BOLD
-                })
-                setOnClickListener {
-                    mapPointActionsPanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
-                    mapPointActionsPanel = null
-                    onClick()
+        AlertDialog.Builder(this)
+            .setTitle("Точка на карте")
+            .setMessage(coords)
+            .setItems(arrayOf("Навигация до точки", "Промежуточный пункт", "Сохранить место")) { _, which ->
+                when (which) {
+                    0 -> calculateTruckRoute(point, "Выбранная точка")
+                    1 -> addIntermediateMapPoint(point)
+                    2 -> saveMapPoint(point)
                 }
-            }
-        panel.addView(action("Промежуточная", "⊕") { addIntermediateMapPoint(point) },
-            LinearLayout.LayoutParams(0, dp(48), 1f))
-        panel.addView(View(this).apply { setBackgroundColor(Color.rgb(67, 73, 82)) },
-            LinearLayout.LayoutParams(dp(1), dp(30)))
-        panel.addView(action("Сохранить", "☆") { saveMapPoint(point) },
-            LinearLayout.LayoutParams(0, dp(48), 1f))
-        panel.addView(View(this).apply { setBackgroundColor(Color.rgb(67, 73, 82)) },
-            LinearLayout.LayoutParams(dp(1), dp(30)))
-        panel.addView(action("Координаты", "⧉") {
-            val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.setPrimaryClip(ClipData.newPlainText("Координаты Truckers Polska", coords))
-            toast("Координаты скопированы: $coords")
-        }, LinearLayout.LayoutParams(0, dp(48), 1f))
-        mapPointActionsPanel = panel
-        homeContent.addView(panel, FrameLayout.LayoutParams(-1, dp(58), Gravity.BOTTOM).apply {
-            setMargins(dp(7), 0, dp(7), dp(62))
-        })
+            }.show()
     }
 
     private fun addIntermediateMapPoint(point: LatLng) {
@@ -797,7 +738,8 @@ class MainActivity : Activity() {
         val postal = field(b, "Почтовый индекс", "")
         val city = autocompleteField(
             b, "Город", "Начните вводить город (например, Poznań)", "city"
-        ) { cityQuery ->            cityQuery
+        ) { cityQuery ->
+            cityQuery
         }
         val street = autocompleteField(
             b, "Улица", "Сначала выберите город", "street"
@@ -819,9 +761,7 @@ class MainActivity : Activity() {
             if (cityValue.isBlank()) {
                 toast("Введите город")
             } else if (streetValue.isBlank()) {
-                // A city-only destination opens the map directly so the driver can
-                // place the exact destination pin without an extra "Карта" step.
-                showCitySelectionMap(cityValue)
+                toast("Укажите улицу или выберите точку на карте кнопкой «Карта»")
             } else {
                 val query = listOf(streetValue, house.text.toString(), postal.text.toString(),
                     cityValue, country.text.toString())
@@ -1201,7 +1141,9 @@ class MainActivity : Activity() {
                             if (instruction.isNotBlank()) {
                                 val lanes = maneuver.optJSONArray("turn_lanes") ?: maneuver.optJSONArray("lanes")
                                 val laneText = if (lanes != null) (0 until lanes.length()).mapNotNull { laneIndex ->
-                                    val lane = lanes.optJSONObject(laneIndex)                                    lane?.optString("indications")?.takeIf { it.isNotBlank() }                                        ?: lane?.optString("direction")?.takeIf { it.isNotBlank() }
+                                    val lane = lanes.optJSONObject(laneIndex)
+                                    lane?.optString("indications")?.takeIf { it.isNotBlank() }
+                                        ?: lane?.optString("direction")?.takeIf { it.isNotBlank() }
                                 }.joinToString("   ") else ""
                                 maneuvers.add(RouteManeuver(instruction,
                                     (offset + maneuver.optInt("begin_shape_index", 0)).coerceIn(0, (points.size - 1).coerceAtLeast(0)),
@@ -1245,7 +1187,8 @@ class MainActivity : Activity() {
             var shift = 0; var result = 0; var b: Int
             do { if (i >= encoded.length) throw IllegalArgumentException("Повреждён маршрут")
                 b = encoded[i++].code - 63; result = result or ((b and 31) shl shift); shift += 5
-            } while (b >= 32)            lat += if ((result and 1) != 0) (result shr 1).inv() else result shr 1
+            } while (b >= 32)
+            lat += if ((result and 1) != 0) (result shr 1).inv() else result shr 1
             shift = 0; result = 0
             do { if (i >= encoded.length) throw IllegalArgumentException("Повреждён маршрут")
                 b = encoded[i++].code - 63; result = result or ((b and 31) shl shift); shift += 5
@@ -1254,7 +1197,9 @@ class MainActivity : Activity() {
             points.add(LatLng(lat / 1e6, lon / 1e6))
         }
         return points
-    }    private fun applySelectedRoute() {
+    }
+
+    private fun applySelectedRoute() {
         val option = routeOptions.getOrNull(selectedRouteIndex) ?: return
         activeRoutePoints = option.points
         activeRouteDistanceKm = option.distanceKm
@@ -1328,32 +1273,7 @@ class MainActivity : Activity() {
         val map = truckMap
         routePreviewPolylines.forEach { line -> try { map?.removePolyline(line) } catch (_: Exception) {} }
         routePreviewPolylines.clear()
-        try {
-            map?.style?.removeLayer(routeDashLayerId)
-            map?.style?.removeSource(routeDashSourceId)
-        } catch (_: Exception) {}
         activeRoutePolyline = null
-    }
-
-    // Draw the chosen route as a fine green dashed line using a native MapLibre style layer.
-    // This keeps dashes crisp at every zoom level without creating thousands of tiny annotations.
-    private fun drawDashedSelectedRoute(map: org.maplibre.android.maps.MapLibreMap, points: List<LatLng>) {
-        if (points.size < 2) return
-        val style = map.style ?: return
-        try {
-            style.removeLayer(routeDashLayerId)
-            style.removeSource(routeDashSourceId)
-        } catch (_: Exception) {}
-        val coordinates = points.map { Point.fromLngLat(it.longitude, it.latitude) }
-        val geometry = LineString.fromLngLats(coordinates)
-        style.addSource(GeoJsonSource(routeDashSourceId, Feature.fromGeometry(geometry)))
-        style.addLayer(LineLayer(routeDashLayerId, routeDashSourceId).withProperties(
-            lineColor("#45C879"),
-            lineWidth(2.1f),
-            lineDasharray(arrayOf(2.0f, 1.8f)),
-            lineCap("round"),
-            lineJoin("round")
-        ))
     }
 
     private fun drawRoutePreviewLines() {
@@ -1367,8 +1287,11 @@ class MainActivity : Activity() {
             }
             val selected = routeOptions.getOrNull(selectedRouteIndex) ?: return@getMapAsync
             if (selected.points.size >= 2) {
-                // Variant 4: a precise, narrow green dash pattern aligned to the road centreline.
-                drawDashedSelectedRoute(map, selected.points)
+                // Valhalla geometry follows the road centreline. A narrow green stroke
+                // keeps the highlight inside the carriageway instead of painting a wide halo.
+                activeRoutePolyline = map.addPolyline(PolylineOptions().addAll(selected.points)
+                    .color(Color.rgb(76, 175, 112)).width(dp(3).toFloat()))
+                routePreviewPolylines.add(activeRoutePolyline!!)
                 try {
                     // Fit only the currently selected route from its first point to its destination.
                     // Alternatives can take different corridors and must not zoom the chosen route out.
@@ -1433,10 +1356,9 @@ class MainActivity : Activity() {
                 navigationDisplayBearing = heading
                 lastHeading = heading
                 navigationFollowEnabled = true
-                navigationCameraZoom = 18.0
                 val camera = CameraPosition.Builder()
                     .target(target)
-                    .zoom(navigationCameraZoom)
+                    .zoom(17.5)
                     .bearing(heading.toDouble())
                     .tilt(48.0)
                     .build()
@@ -1451,7 +1373,9 @@ class MainActivity : Activity() {
             if (activeRoutePoints.size < 2) return@getMapAsync
             routePreviewPolylines.add(map.addPolyline(PolylineOptions().addAll(activeRoutePoints)
                 .color(Color.rgb(245, 247, 250)).width(dp(10).toFloat())))
-            drawDashedSelectedRoute(map, activeRoutePoints)
+            activeRoutePolyline = map.addPolyline(PolylineOptions().addAll(activeRoutePoints)
+                .color(Color.rgb(38, 132, 255)).width(dp(6).toFloat()))
+            routePreviewPolylines.add(activeRoutePolyline!!)
         }
     }
 
@@ -1599,8 +1523,10 @@ class MainActivity : Activity() {
             lastAnnouncedManeuverIndex = maneuver.beginShapeIndex
             val cleanInstruction = maneuver.instruction.replace(Regex("\\s+"), " ").trim()
             val message = if (cleanInstruction.isBlank()) "Через триста метров поворот."
-                else "Через триста метров " + cleanInstruction            turnWarningTts?.speak(message, TextToSpeech.QUEUE_ADD, null, "turn_" + maneuver.beginShapeIndex)
-        }    }
+                else "Через триста метров " + cleanInstruction
+            turnWarningTts?.speak(message, TextToSpeech.QUEUE_ADD, null, "turn_" + maneuver.beginShapeIndex)
+        }
+    }
 
     private fun checkOffRoute(location: Location, nearestIndex: Int, nearestDistance: Float) {
         if (!navigationActive || rerouteInProgress) return
@@ -2000,9 +1926,11 @@ class MainActivity : Activity() {
         gravity = Gravity.CENTER_VERTICAL
     }
     private fun cardBg(color: Int, radius: Int) = GradientDrawable().apply {
-        setColor(color); cornerRadius = dp(radius).toFloat(); setStroke(dp(1), stroke)    }
+        setColor(color); cornerRadius = dp(radius).toFloat(); setStroke(dp(1), stroke)
+    }
     private fun weight() = LinearLayout.LayoutParams(0, -2, 1f)
-    private fun match() = LinearLayout.LayoutParams(-1, -2)    private fun toast(value: String) = Toast.makeText(this, value, Toast.LENGTH_SHORT).show()
+    private fun match() = LinearLayout.LayoutParams(-1, -2)
+    private fun toast(value: String) = Toast.makeText(this, value, Toast.LENGTH_SHORT).show()
 
     @Deprecated("Deprecated in Android")
     override fun onBackPressed() {
@@ -2026,8 +1954,8 @@ class MainActivity : Activity() {
         routePreviewHeader = null
         navigationGuidancePanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
         navigationGuidancePanel = null
-        // Keep the bottom HUD attached to homeContent. Removing it here made the
-        // menu button disappear after the first return from setup or route preview.
+        navigationSummaryPanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        navigationSummaryPanel = null
         root.removeAllViews()
         (mapView.parent as? ViewGroup)?.removeView(mapView)
         homeContent.addView(mapView, 0, FrameLayout.LayoutParams(-1, -1))
@@ -2042,7 +1970,8 @@ class MainActivity : Activity() {
         } else {
             locationInfo?.text = "GPS  •  НУЖНО РАЗРЕШЕНИЕ"
             requestPermissions(
-                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),                locationPermissionRequest
+                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+                locationPermissionRequest
             )
         }
     }
@@ -2068,7 +1997,9 @@ class MainActivity : Activity() {
 
             if (providers.isEmpty()) {
                 locationInfo?.text = "GPS  •  ВКЛЮЧИ ГЕОЛОКАЦИЮ"
-                return            }
+                return
+            }
+
             val knownFixes = providers.mapNotNull { provider ->
                 try { locationManager.getLastKnownLocation(provider) } catch (_: SecurityException) { null }
             }.filter { it.time > System.currentTimeMillis() - 20_000L }
@@ -2207,7 +2138,7 @@ class MainActivity : Activity() {
         val point = map.projection.toScreenLocation(LatLng(fix.latitude, fix.longitude))
         val width = mapView.width
         val height = mapView.height
-        val half = dp(36)
+        val half = dp(32)
         val visible = point.x >= -half && point.x <= width + half &&
             point.y >= -half && point.y <= height + half
         arrow.visibility = if (visible) View.VISIBLE else View.INVISIBLE
@@ -2271,7 +2202,7 @@ class MainActivity : Activity() {
                     org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(
                         CameraPosition.Builder()
                             .target(LatLng(navigationDisplayLatitude, navigationDisplayLongitude))
-                            .zoom(navigationCameraZoom)
+                            .zoom(camera.zoom)
                             .bearing(navigationDisplayBearing.toDouble())
                             .tilt(45.0)
                             .build()
@@ -2293,58 +2224,36 @@ class MainActivity : Activity() {
     }
 
     private fun createLocationArrow(): Bitmap {
-        val size = dp(72)
+        val size = dp(64)
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        // A crisp navigation chevron: dark precision outline, blue enamel face,
-        // restrained highlight and a soft shadow. The bitmap background stays transparent.
-        val arrow = Path().apply {
-            moveTo(size * 0.50f, size * 0.055f)
-            lineTo(size * 0.885f, size * 0.885f)
-            lineTo(size * 0.50f, size * 0.705f)
-            lineTo(size * 0.115f, size * 0.885f)
+        // Прозрачный фон без круговой подложки и теней, создававших чёрное пятно.
+        val face = Path().apply {
+            moveTo(size * 0.50f, size * 0.08f)
+            lineTo(size * 0.86f, size * 0.88f)
+            lineTo(size * 0.50f, size * 0.69f)
+            lineTo(size * 0.14f, size * 0.88f)
             close()
         }
-        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.BLACK
-            setShadowLayer(dp(4).toFloat(), 0f, dp(3).toFloat(), Color.argb(190, 0, 0, 0))
-        }
-        canvas.drawPath(arrow, shadowPaint)
-        canvas.drawPath(arrow, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(13, 30, 48)
-            style = Paint.Style.STROKE
-            strokeWidth = dp(5).toFloat()
-            strokeJoin = Paint.Join.ROUND
-        })
         val facePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(size * 0.20f, size * 0.10f, size * 0.82f, size * 0.92f,
-                intArrayOf(Color.rgb(119, 196, 255), Color.rgb(42, 139, 232), Color.rgb(20, 91, 177)),
+            shader = LinearGradient(0f, size * 0.08f, size.toFloat(), size.toFloat(),
+                intArrayOf(Color.rgb(250, 250, 248), Color.rgb(224, 226, 229), Color.rgb(170, 174, 180)),
                 null, Shader.TileMode.CLAMP)
         }
-        canvas.drawPath(arrow, facePaint)
-        val highlight = Path().apply {
-            moveTo(size * 0.50f, size * 0.13f)
-            lineTo(size * 0.50f, size * 0.66f)
-            lineTo(size * 0.235f, size * 0.80f)
+        canvas.drawPath(face, facePaint)
+        val facet = Path().apply {
+            moveTo(size * 0.50f, size * 0.08f)
+            lineTo(size * 0.50f, size * 0.69f)
+            lineTo(size * 0.14f, size * 0.88f)
             close()
         }
-        canvas.drawPath(highlight, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(105, 235, 247, 255)
+        canvas.drawPath(facet, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(70, 255, 255, 255)
         })
-        val centerStripe = Path().apply {
-            moveTo(size * 0.50f, size * 0.17f)
-            lineTo(size * 0.565f, size * 0.69f)
-            lineTo(size * 0.50f, size * 0.66f)
-            lineTo(size * 0.435f, size * 0.69f)
-            close()
-        }
-        canvas.drawPath(centerStripe, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(225, 246, 251, 255)
-        })
-        canvas.drawPath(arrow, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(210, 220, 241, 255)
+        canvas.drawPath(face, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
             style = Paint.Style.STROKE
-            strokeWidth = dp(1.35f.toInt()).toFloat()
+            strokeWidth = dp(2).toFloat()
             strokeJoin = Paint.Join.ROUND
         })
         return bitmap
@@ -2398,10 +2307,12 @@ class MainActivity : Activity() {
         )
         val options = dashboardMetricOptions().toMap()
         selectedDashboardMetrics().forEach { key ->
-            val item = values[key] ?: return@forEach            val chip = LinearLayout(this).apply {
+            val item = values[key] ?: return@forEach
+            val chip = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setPadding(dp(9), dp(2), dp(9), dp(2))                background = rounded(Color.rgb(36, 39, 45), 10)
+                setPadding(dp(9), dp(2), dp(9), dp(2))
+                background = rounded(Color.rgb(36, 39, 45), 10)
             }
             chip.addView(label(item.first, 14f, white, true))
             chip.addView(label(item.second, 8f, mutedColor, true).apply {
@@ -2466,7 +2377,8 @@ class MainActivity : Activity() {
 
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL        }
+            gravity = Gravity.CENTER_VERTICAL
+        }
         val heading = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
@@ -2485,7 +2397,8 @@ class MainActivity : Activity() {
             setTextColor(Color.rgb(248, 248, 246))
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
             setPadding(0, dp(5), 0, 0)
-        })        header.addView(heading)
+        })
+        header.addView(heading)
         header.addView(TextView(this).apply {
             text = "×"
             textSize = 27f
@@ -2797,11 +2710,13 @@ class MainActivity : Activity() {
     private fun rounded(color: Int, radius: Int): GradientDrawable =
         GradientDrawable().apply {
             setColor(color)
-            cornerRadius = dp(radius).toFloat()            setStroke(dp(1), Color.rgb(75, 78, 84))
+            cornerRadius = dp(radius).toFloat()
+            setStroke(dp(1), Color.rgb(75, 78, 84))
         }
 
     private fun weightParams() =
         LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density).toInt()
 
@@ -2837,7 +2752,8 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         turnWarningTts?.stop()
-        turnWarningTts?.shutdown()        turnWarningTts = null
+        turnWarningTts?.shutdown()
+        turnWarningTts = null
 
         mapView.onDestroy()
         super.onDestroy()
