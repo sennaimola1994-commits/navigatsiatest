@@ -679,6 +679,7 @@ class MainActivity : Activity() {
 
 
     private fun showCitySelectionMap(cityName: String) {
+        // City-only input intentionally waits for a precise map-selected destination.
         citySelectionLabel = cityName
         Thread {
             try {
