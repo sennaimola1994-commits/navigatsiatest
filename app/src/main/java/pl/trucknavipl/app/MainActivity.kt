@@ -741,26 +741,40 @@ class MainActivity : Activity() {
 
     private fun fetchPhotonSuggestions(query: String, layer: String): List<String> {
         val encoded = URLEncoder.encode(query, "UTF-8")
-        val url = "https://photon.komoot.io/api/?q=$encoded&limit=10&lang=pl&layer=$layer"
-        val json = JSONObject(requestGeocoderJson(url, "TruckersPolska/1.0 (Android autocomplete)"))
-        val features = json.optJSONArray("features") ?: return emptyList()
+        val base = "https://photon.komoot.io/api/?q=$encoded&limit=15&lang=pl&countrycode=PL"
+        // Some public Photon deployments may reject optional filters. Retry with the
+        // minimal, documented query instead of treating every HTTP error as no internet.
+        val jsonText = try {
+            requestGeocoderJson("$base&layer=$layer", "TruckersPolska/1.0 (Android autocomplete)")
+        } catch (_: Exception) {
+            requestGeocoderJson(base, "TruckersPolska/1.0 (Android autocomplete)")
+        }
+        val features = JSONObject(jsonText).optJSONArray("features") ?: return emptyList()
         val suggestions = linkedSetOf<String>()
         for (index in 0 until features.length()) {
             val feature = features.optJSONObject(index) ?: continue
             val properties = feature.optJSONObject("properties") ?: continue
+            val countryCode = properties.optString("countrycode")
             val countryName = properties.optString("country")
-            if (countryName.isNotBlank() && !countryName.equals("Polska", true) &&
-                !countryName.equals("Poland", true)) continue
+            if (countryCode.isNotBlank() && !countryCode.equals("PL", true)) continue
+            if (countryCode.isBlank() && countryName.isNotBlank() &&
+                !countryName.equals("Polska", true) && !countryName.equals("Poland", true)) continue
+
+            val type = properties.optString("type").lowercase(Locale.ROOT)
+            val osmValue = properties.optString("osm_value").lowercase(Locale.ROOT)
             val primary = if (layer == "city") {
                 properties.optString("name").ifBlank { properties.optString("city") }
             } else {
                 properties.optString("street").ifBlank { properties.optString("name") }
             }
             if (primary.isBlank() || primary == "null") continue
+            if (layer == "city" && type.isNotBlank() &&
+                type !in setOf("city", "town", "village", "municipality", "hamlet", "locality")) continue
+            if (layer == "street" && type.isNotBlank() && type !in setOf("street", "house")) {
+                if (properties.optString("street").isBlank() && osmValue !in setOf("residential", "tertiary", "secondary", "primary", "unclassified", "living_street")) continue
+            }
             val region = properties.optString("state").ifBlank { properties.optString("county") }
-            val label = if (layer == "city" && region.isNotBlank() && region != primary) {
-                "$primary, $region"
-            } else primary
+            val label = if (layer == "city" && region.isNotBlank() && region != primary) "$primary, $region" else primary
             suggestions.add(label)
             if (suggestions.size >= 8) break
         }
