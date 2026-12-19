@@ -266,7 +266,6 @@ class MainActivity : Activity() {
                     }
                 }
             }),
-            Triple(if (nightMapMode) "☾" else "☼", "День / ночь", { toggleMapTheme() }),
             Triple("☰", "Меню", { showMainMenu() })
         )
         dashboardActions.forEach { item ->
@@ -281,7 +280,6 @@ class MainActivity : Activity() {
                 isFocusable = true
                 setOnClickListener { item.third() }
             }
-            if (item.second == "День / ночь") mapThemeButton = control
             actionRow.addView(control, LinearLayout.LayoutParams(0, dp(37), 1f).apply {
                 setMargins(dp(3), 0, dp(3), 0)
             })
@@ -295,6 +293,25 @@ class MainActivity : Activity() {
         ).apply {
             if (wideLayout) setMargins(0, 0, dp(9), dp(8))
             else setMargins(dp(7), 0, dp(7), dp(7))
+        })
+
+        // Small floating day/night switch stays separate from the three primary dock actions.
+        mapThemeButton = TextView(this).apply {
+            text = if (nightMapMode) "☾" else "☼"
+            textSize = 21f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(238, 240, 244))
+            background = rounded(Color.argb(218, 27, 30, 36), 14)
+            elevation = dp(7).toFloat()
+            contentDescription = "Переключить дневную и ночную карту"
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { toggleMapTheme() }
+        }
+        homeContent.addView(mapThemeButton, FrameLayout.LayoutParams(dp(44), dp(44),
+            Gravity.END or Gravity.CENTER_VERTICAL).apply {
+            rightMargin = dp(10)
+            bottomMargin = dp(36)
         })
         renderDashboardMetrics()
 
