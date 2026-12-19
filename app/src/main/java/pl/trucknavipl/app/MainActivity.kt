@@ -1276,37 +1276,37 @@ class MainActivity : Activity() {
             clearRouteLines()
             routeOptions.forEachIndexed { index, option ->
                 if (index == selectedRouteIndex || option.points.size < 2) return@forEachIndexed
+                // Muted, hairline alternatives keep the selected road visually dominant.
                 routePreviewPolylines.add(map.addPolyline(PolylineOptions().addAll(option.points)
-                    .color(Color.rgb(105, 111, 121)).width(dp(4).toFloat())))
+                    .color(Color.rgb(112, 119, 124)).width(dp(2).toFloat())))
             }
             val selected = routeOptions.getOrNull(selectedRouteIndex) ?: return@getMapAsync
             if (selected.points.size >= 2) {
+                // Valhalla geometry follows the road centreline. A narrow green stroke
+                // keeps the highlight inside the carriageway instead of painting a wide halo.
                 activeRoutePolyline = map.addPolyline(PolylineOptions().addAll(selected.points)
-                    .color(Color.rgb(58, 145, 255)).width(dp(7).toFloat()))
+                    .color(Color.rgb(76, 175, 112)).width(dp(3).toFloat()))
                 routePreviewPolylines.add(activeRoutePolyline!!)
                 try {
-                    // Fit the complete route corridor, including origin and destination.
-                    // Defer until the map viewport has its final measured dimensions.
+                    // Fit only the currently selected route from its first point to its destination.
+                    // Alternatives can take different corridors and must not zoom the chosen route out.
                     val bounds = org.maplibre.android.geometry.LatLngBounds.Builder().apply {
-                        routeOptions.forEach { option -> option.points.forEach { include(it) } }
-                        selected.points.firstOrNull()?.let { include(it) }
-                        selected.points.lastOrNull()?.let { include(it) }
+                        selected.points.forEach { include(it) }
                     }.build()
                     mapView.post {
                         try {
-                            val sidePadding = dp(28)
-                            // Reserve the full height of the route chooser so the
-                            // destination end of the route is not hidden behind the panel.
-                            val bottomPadding = (routePreviewPanel?.height ?: dp(220)) + dp(22)
+                            val sidePadding = dp(34)
+                            // Keep the entire route visible above the bottom route-choice panel.
+                            val bottomPadding = (routePreviewPanel?.height ?: dp(220)) + dp(28)
                             map.animateCamera(CameraUpdateFactory.newLatLngBounds(
-                                bounds, sidePadding, dp(30), sidePadding, bottomPadding
-                            ))
+                                bounds, sidePadding, dp(42), sidePadding, bottomPadding
+                            ), 450)
                         } catch (_: Exception) {
                             map.animateCamera(CameraUpdateFactory.newLatLngZoom(selected.points.last(), 6.0))
                         }
                     }
                 } catch (_: Exception) {
-                    map.animateCamera(CameraUpdateFactory.newLatLngZoom(selected.points.last(), 12.0))
+                    map.animateCamera(CameraUpdateFactory.newLatLngZoom(selected.points.last(), 6.0))
                 }
             }
         }
