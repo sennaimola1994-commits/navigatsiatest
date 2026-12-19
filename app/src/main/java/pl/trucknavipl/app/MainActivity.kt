@@ -214,33 +214,33 @@ class MainActivity : Activity() {
                 cornerRadius = dp(18).toFloat()
                 setStroke(dp(1), Color.rgb(64, 69, 78))
             }
-            setPadding(dp(8), dp(7), dp(8), dp(7))
-            elevation = dp(12).toFloat()
+            setPadding(dp(6), dp(4), dp(6), dp(4))
+            elevation = dp(10).toFloat()
         }
         fun hudMetric(caption: String, tagName: String, value: String): LinearLayout =
             LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setPadding(dp(5), dp(2), dp(5), dp(2))
+                setPadding(dp(3), 0, dp(3), 0)
                 addView(TextView(this@MainActivity).apply {
-                    text = value; textSize = 15f; typeface = Typeface.DEFAULT_BOLD
+                    text = value; textSize = 13f; typeface = Typeface.DEFAULT_BOLD
                     setTextColor(Color.rgb(245, 246, 248)); gravity = Gravity.CENTER
                     tag = tagName
                 })
                 addView(TextView(this@MainActivity).apply {
-                    text = caption; textSize = 8f; setTextColor(Color.rgb(158, 164, 174))
+                    text = caption; textSize = 7f; setTextColor(Color.rgb(158, 164, 174))
                     gravity = Gravity.CENTER
                 })
             }
-        bottomPanel.addView(hudMetric("КМ ДО ФИНИША", "navigation_remaining", "--"), LinearLayout.LayoutParams(0, dp(42), 1f))
+        bottomPanel.addView(hudMetric("КМ ДО ФИНИША", "navigation_remaining", "--"), LinearLayout.LayoutParams(0, dp(34), 1f))
         bottomPanel.addView(View(this).apply { setBackgroundColor(Color.rgb(66, 70, 78)) },
-            LinearLayout.LayoutParams(dp(1), dp(28)))
+            LinearLayout.LayoutParams(dp(1), dp(23)))
         bottomPanel.addView(hudMetric("ОСТАЛОСЬ ЕХАТЬ", "navigation_time_left", "--"), LinearLayout.LayoutParams(0, dp(42), 1f))
         bottomPanel.addView(View(this).apply { setBackgroundColor(Color.rgb(66, 70, 78)) },
             LinearLayout.LayoutParams(dp(1), dp(28)))
         bottomPanel.addView(hudMetric("ПРИБЫТИЕ", "navigation_eta", "--:--"), LinearLayout.LayoutParams(0, dp(42), 1f))
         val menuButton = TextView(this).apply {
-            text = "☰"; textSize = 21f; gravity = Gravity.CENTER
+            text = "☰"; textSize = 18f; gravity = Gravity.CENTER
             setTextColor(Color.rgb(239, 241, 244))
             background = rounded(Color.rgb(42, 46, 54), 13)
             contentDescription = "Меню"
@@ -248,9 +248,13 @@ class MainActivity : Activity() {
             setOnClickListener { showMainMenu() }
         }
         val resetButton = TextView(this).apply {
-            text = "×"; textSize = 22f; gravity = Gravity.CENTER
-            setTextColor(Color.rgb(226, 229, 234))
-            background = rounded(Color.rgb(42, 46, 54), 13)
+            text = "×"; textSize = 19f; gravity = Gravity.CENTER
+            setTextColor(Color.rgb(255, 112, 112))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(38, 27, 30))
+                cornerRadius = dp(9).toFloat()
+                setStroke(dp(1), Color.rgb(190, 65, 72))
+            }
             contentDescription = "Отменить маршрут"
             isClickable = true; isFocusable = true
             setOnClickListener {
@@ -270,8 +274,8 @@ class MainActivity : Activity() {
                 } else toast("Активного маршрута нет")
             }
         }
-        bottomPanel.addView(resetButton, LinearLayout.LayoutParams(dp(36), dp(36)).apply { leftMargin = dp(4) })
-        bottomPanel.addView(menuButton, LinearLayout.LayoutParams(dp(43), dp(43)).apply { leftMargin = dp(5) })
+        bottomPanel.addView(resetButton, LinearLayout.LayoutParams(dp(27), dp(27)).apply { leftMargin = dp(3) })
+        bottomPanel.addView(menuButton, LinearLayout.LayoutParams(dp(34), dp(34)).apply { leftMargin = dp(4) })
         navigationSummaryPanel = bottomPanel
         homeContent.addView(bottomPanel, FrameLayout.LayoutParams(
             if (wideLayout) dp(420) else FrameLayout.LayoutParams.MATCH_PARENT,
