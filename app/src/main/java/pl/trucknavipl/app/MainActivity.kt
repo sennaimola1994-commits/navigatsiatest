@@ -149,6 +149,7 @@ class MainActivity : Activity() {
     private var lastGpsReceivedElapsedMs = 0L
     // User gestures temporarily take control from the GPS follow camera.
     private var navigationFollowEnabled = true
+    private var navigationCameraZoom = 17.5
     // Remember which screen opened the directory so Back returns to that parent.
     private var directoryOpenedFromMainMenu = false
     // Explicit screen history callback: Android Back follows the same parent path as the visible back arrow.
@@ -215,7 +216,7 @@ class MainActivity : Activity() {
 
         homeContent.addView(
             locationArrowView,
-            FrameLayout.LayoutParams(dp(64), dp(64), Gravity.CENTER)
+            FrameLayout.LayoutParams(dp(72), dp(72), Gravity.CENTER)
         )
 
         turnInfoPanel = LinearLayout(this).apply {
@@ -397,8 +398,7 @@ class MainActivity : Activity() {
             elevation = dp(8).toFloat()
             setOnClickListener {
                 mapView.getMapAsync { map ->
-                    val location = lastKnownLocation ?: latestNavigationFix
-                    if (location == null) {
+                    val location = lastKnownLocation ?: latestNavigationFix                    if (location == null) {
                         Toast.makeText(this@MainActivity, "Ожидаю сигнал GPS", Toast.LENGTH_SHORT).show()
                         return@getMapAsync
                     }
@@ -411,9 +411,10 @@ class MainActivity : Activity() {
                     locationArrowView?.rotation = 0f
                     gpsMarker?.let { map.removeMarker(it) }
                     gpsMarker = null
+                    navigationCameraZoom = 17.5
                     val cameraPosition = CameraPosition.Builder()
                         .target(LatLng(location.latitude, location.longitude))
-                        .zoom(17.0)
+                        .zoom(navigationCameraZoom)
                         .bearing(lastHeading.toDouble())
                         .tilt(45.0)
                         .build()
@@ -797,8 +798,7 @@ class MainActivity : Activity() {
                         chosen = item
                         break
                     }
-                }
-                val result = chosen
+                }                val result = chosen
                 if (result == null) {
                     runOnUiThread { toast("Не удалось определить границы города. Уточните название.") }
                     return@Thread
@@ -1198,7 +1198,6 @@ class MainActivity : Activity() {
         }
         return points
     }
-
     private fun applySelectedRoute() {
         val option = routeOptions.getOrNull(selectedRouteIndex) ?: return
         activeRoutePoints = option.points
@@ -1356,9 +1355,10 @@ class MainActivity : Activity() {
                 navigationDisplayBearing = heading
                 lastHeading = heading
                 navigationFollowEnabled = true
+                navigationCameraZoom = 18.0
                 val camera = CameraPosition.Builder()
                     .target(target)
-                    .zoom(17.5)
+                    .zoom(navigationCameraZoom)
                     .bearing(heading.toDouble())
                     .tilt(48.0)
                     .build()
@@ -1597,8 +1597,7 @@ class MainActivity : Activity() {
                 val summary = trip.optJSONObject("summary") ?: leg.optJSONObject("summary") ?: JSONObject()
                 val steps = leg.optJSONArray("maneuvers") ?: JSONArray()
                 val maneuvers = (0 until steps.length()).mapNotNull { i ->
-                    val maneuver = steps.optJSONObject(i) ?: return@mapNotNull null
-                    val instruction = maneuver.optString("instruction").trim()
+                    val maneuver = steps.optJSONObject(i) ?: return@mapNotNull null                    val instruction = maneuver.optString("instruction").trim()
                     if (instruction.isBlank()) null else RouteManeuver(instruction,
                         maneuver.optInt("begin_shape_index", 0).coerceIn(0, (points.size - 1).coerceAtLeast(0)))
                 }
@@ -1954,8 +1953,8 @@ class MainActivity : Activity() {
         routePreviewHeader = null
         navigationGuidancePanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
         navigationGuidancePanel = null
-        navigationSummaryPanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
-        navigationSummaryPanel = null
+        // Keep the bottom HUD attached to homeContent. Removing it here made the
+        // menu button disappear after the first return from setup or route preview.
         root.removeAllViews()
         (mapView.parent as? ViewGroup)?.removeView(mapView)
         homeContent.addView(mapView, 0, FrameLayout.LayoutParams(-1, -1))
@@ -1997,8 +1996,7 @@ class MainActivity : Activity() {
 
             if (providers.isEmpty()) {
                 locationInfo?.text = "GPS  •  ВКЛЮЧИ ГЕОЛОКАЦИЮ"
-                return
-            }
+                return            }
 
             val knownFixes = providers.mapNotNull { provider ->
                 try { locationManager.getLastKnownLocation(provider) } catch (_: SecurityException) { null }
@@ -2138,7 +2136,7 @@ class MainActivity : Activity() {
         val point = map.projection.toScreenLocation(LatLng(fix.latitude, fix.longitude))
         val width = mapView.width
         val height = mapView.height
-        val half = dp(32)
+        val half = dp(36)
         val visible = point.x >= -half && point.x <= width + half &&
             point.y >= -half && point.y <= height + half
         arrow.visibility = if (visible) View.VISIBLE else View.INVISIBLE
@@ -2202,7 +2200,7 @@ class MainActivity : Activity() {
                     org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(
                         CameraPosition.Builder()
                             .target(LatLng(navigationDisplayLatitude, navigationDisplayLongitude))
-                            .zoom(camera.zoom)
+                            .zoom(navigationCameraZoom)
                             .bearing(navigationDisplayBearing.toDouble())
                             .tilt(45.0)
                             .build()
@@ -2224,36 +2222,58 @@ class MainActivity : Activity() {
     }
 
     private fun createLocationArrow(): Bitmap {
-        val size = dp(64)
+        val size = dp(72)
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        // Прозрачный фон без круговой подложки и теней, создававших чёрное пятно.
-        val face = Path().apply {
-            moveTo(size * 0.50f, size * 0.08f)
-            lineTo(size * 0.86f, size * 0.88f)
-            lineTo(size * 0.50f, size * 0.69f)
-            lineTo(size * 0.14f, size * 0.88f)
+        // A crisp navigation chevron: dark precision outline, blue enamel face,
+        // restrained highlight and a soft shadow. The bitmap background stays transparent.
+        val arrow = Path().apply {
+            moveTo(size * 0.50f, size * 0.055f)
+            lineTo(size * 0.885f, size * 0.885f)
+            lineTo(size * 0.50f, size * 0.705f)
+            lineTo(size * 0.115f, size * 0.885f)
             close()
         }
+        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            setShadowLayer(dp(4).toFloat(), 0f, dp(3).toFloat(), Color.argb(190, 0, 0, 0))
+        }
+        canvas.drawPath(arrow, shadowPaint)
+        canvas.drawPath(arrow, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(13, 30, 48)
+            style = Paint.Style.STROKE
+            strokeWidth = dp(5).toFloat()
+            strokeJoin = Paint.Join.ROUND
+        })
         val facePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(0f, size * 0.08f, size.toFloat(), size.toFloat(),
-                intArrayOf(Color.rgb(250, 250, 248), Color.rgb(224, 226, 229), Color.rgb(170, 174, 180)),
+            shader = LinearGradient(size * 0.20f, size * 0.10f, size * 0.82f, size * 0.92f,
+                intArrayOf(Color.rgb(119, 196, 255), Color.rgb(42, 139, 232), Color.rgb(20, 91, 177)),
                 null, Shader.TileMode.CLAMP)
         }
-        canvas.drawPath(face, facePaint)
-        val facet = Path().apply {
-            moveTo(size * 0.50f, size * 0.08f)
-            lineTo(size * 0.50f, size * 0.69f)
-            lineTo(size * 0.14f, size * 0.88f)
+        canvas.drawPath(arrow, facePaint)
+        val highlight = Path().apply {
+            moveTo(size * 0.50f, size * 0.13f)
+            lineTo(size * 0.50f, size * 0.66f)
+            lineTo(size * 0.235f, size * 0.80f)
             close()
         }
-        canvas.drawPath(facet, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(70, 255, 255, 255)
+        canvas.drawPath(highlight, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(105, 235, 247, 255)
         })
-        canvas.drawPath(face, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
+        val centerStripe = Path().apply {
+            moveTo(size * 0.50f, size * 0.17f)
+            lineTo(size * 0.565f, size * 0.69f)
+            lineTo(size * 0.50f, size * 0.66f)
+            lineTo(size * 0.435f, size * 0.69f)
+            close()
+        }
+        canvas.drawPath(centerStripe, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(225, 246, 251, 255)
+        })
+        canvas.drawPath(arrow, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(210, 220, 241, 255)
             style = Paint.Style.STROKE
-            strokeWidth = dp(2).toFloat()
+            strokeWidth = dp(1.35f.toInt()).toFloat()
             strokeJoin = Paint.Join.ROUND
         })
         return bitmap
@@ -2397,8 +2417,7 @@ class MainActivity : Activity() {
             setTextColor(Color.rgb(248, 248, 246))
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
             setPadding(0, dp(5), 0, 0)
-        })
-        header.addView(heading)
+        })        header.addView(heading)
         header.addView(TextView(this).apply {
             text = "×"
             textSize = 27f
