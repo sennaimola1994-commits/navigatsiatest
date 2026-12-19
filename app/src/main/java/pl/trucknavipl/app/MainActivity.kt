@@ -82,13 +82,20 @@ class MainActivity : Activity() {
     private var mapPickerCoordinates: TextView? = null
     private var selectedPoint = LatLng(52.2297, 21.0122)
     private var activeRoutePolyline: Polyline? = null
+    private val routePreviewPolylines = mutableListOf<Polyline>()
+    private var routePreviewPanel: View? = null
+    private var navigationGuidancePanel: View? = null
+    private var navigationActive = false
+    private var navigationArrivalSamples = 0
     private var activeRoutePoints: List<LatLng> = emptyList()
     private var activeRouteDistanceKm = 0.0
     private var activeRouteDurationSeconds = 0.0
     private var activeRouteDestination = ""
+    private data class RouteManeuver(val instruction: String, val beginShapeIndex: Int)
     private data class RouteOption(
         val points: List<LatLng>, val distanceKm: Double, val durationSeconds: Double,
-        val instructions: List<String>, val label: String
+        val instructions: List<String>, val label: String,
+        val maneuvers: List<RouteManeuver>
     )
     private var routeOptions: List<RouteOption> = emptyList()
     private var selectedRouteIndex = 0
@@ -652,7 +659,7 @@ class MainActivity : Activity() {
         }
         val house = field(b, "Номер дома", "")
         b.addView(note("Подсказки появляются по мере ввода. Сначала выберите город, затем улицу. После ввода номера дома приложение найдёт координаты и построит грузовой маршрут."))
-        b.addView(primary("Найти адрес и построить маршрут") {
+        b.addView(primary("Вперёд") {
             val cityValue = city.text.toString().trim()
             val streetValue = street.text.toString().trim()
             if (cityValue.isBlank() || streetValue.isBlank()) {
@@ -962,11 +969,16 @@ class MainActivity : Activity() {
                     val points = decodePolyline6(leg.getString("shape"))
                     val summary = trip.optJSONObject("summary") ?: leg.optJSONObject("summary") ?: JSONObject()
                     val steps = leg.optJSONArray("maneuvers") ?: JSONArray()
-                    val instructions = (0 until minOf(steps.length(), 4))
-                        .map { steps.getJSONObject(it).optString("instruction") }
-                        .filter { it.isNotBlank() }
+                    val maneuvers = (0 until steps.length()).mapNotNull { index ->
+                        val maneuver = steps.optJSONObject(index) ?: return@mapNotNull null
+                        val instruction = maneuver.optString("instruction").trim()
+                        if (instruction.isBlank()) return@mapNotNull null
+                        RouteManeuver(instruction, maneuver.optInt("begin_shape_index", 0)
+                            .coerceIn(0, (points.size - 1).coerceAtLeast(0)))
+                    }
+                    val instructions = maneuvers.take(4).map { it.instruction }
                     return RouteOption(points, summary.optDouble("length", 0.0),
-                        summary.optDouble("time", 0.0), instructions, routeName)
+                        summary.optDouble("time", 0.0), instructions, routeName, maneuvers)
                 }
                 val options = mutableListOf<RouteOption>()
                 options.add(readOption(response.getJSONObject("trip"), "Основной маршрут"))
@@ -1016,58 +1028,216 @@ class MainActivity : Activity() {
     }
 
     private fun showRoutePreview(adr: Boolean) {
-        val b = page("Выбор маршрута", activeRouteDestination) { showRouteMenu() }
-        b.addView(note("Выберите подходящий грузовой маршрут. Навигация начнётся только после нажатия «В путь» под выбранным вариантом."))
+        if (routeOptions.isEmpty()) { toast("Нет доступных вариантов маршрута"); showRouteMenu(); return }
+        navigationActive = false
+        showHome()
+        currentBackAction = { clearRoutePreview(); showRouteMenu() }
+
+        val header = row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = cardBg(panel, 16)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            elevation = dp(10).toFloat()
+        }
+        header.addView(textButton("‹").apply {
+            contentDescription = "Назад"
+            setOnClickListener { clearRoutePreview(); showRouteMenu() }
+        })
+        header.addView(col().apply {
+            addView(txt("ВЫБОР МАРШРУТА", 11f, muted, true))
+            addView(txt(activeRouteDestination, 14f, white, true))
+        }, weight())
+        homeContent.addView(header, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply {
+            setMargins(dp(10), dp(10), dp(10), 0)
+        })
+
+        val panel = col().apply {
+            background = cardBg(panel, 20)
+            setPadding(dp(12), dp(11), dp(12), dp(10))
+            elevation = dp(12).toFloat()
+        }
+        panel.addView(txt("Варианты грузового маршрута", 13f, white, true))
+        val cardsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         routeOptions.forEachIndexed { index, option ->
+            val selected = index == selectedRouteIndex
             val h = (option.durationSeconds / 3600).toInt()
             val m = ((option.durationSeconds % 3600) / 60).toInt()
-            val selected = index == selectedRouteIndex
             val card = col().apply {
-                background = cardBg(if (selected) panel2 else panel, 18)
-                setPadding(dp(15), dp(14), dp(15), dp(14))
-            }
-            card.addView(txt(option.label + if (selected) "  •  ВЫБРАН" else "", 13f, white, true))
-            card.addView(txt("%.1f км".format(Locale.US, option.distanceKm), 25f, white, true))
-            card.addView(txt(if (h > 0) "В пути: $h ч $m мин" else "В пути: $m мин", 13f, muted))
-            card.addView(txt("Грузовой профиль: %.1f т · %.1f м · %.2f м".format(
-                profileNumber("truck_mass", 40.0), profileNumber("truck_height", 4.0),
-                profileNumber("truck_width", 2.55)), 10f, muted))
-            if (adr) card.addView(txt("ADR учтён в запросе маршрута", 10f, muted))
-            option.instructions.forEachIndexed { n, step -> card.addView(txt("${n + 1}. $step", 11f, muted)) }
-            if (selected) {
-                card.addView(primary("В путь") {
-                    selectedRouteIndex = index
-                    applySelectedRoute()
-                    showRouteOnMap()
-                })
-            } else {
-                card.addView(secondary("Выбрать этот маршрут") {
+                background = cardBg(if (selected) Color.rgb(38, 48, 65) else panel2, 15)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                minimumWidth = dp(154)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
                     selectedRouteIndex = index
                     applySelectedRoute()
                     showRoutePreview(adr)
-                })
+                }
             }
-            b.addView(card, match().apply { bottomMargin = dp(10) })
+            card.addView(txt(if (selected) "●  ВЫБРАН" else option.label, 10f,
+                if (selected) Color.rgb(112, 174, 255) else muted, true))
+            card.addView(txt("%.1f км".format(Locale.US, option.distanceKm), 21f, white, true))
+            card.addView(txt(if (h > 0) "$h ч $m мин" else "$m мин", 12f, muted))
+            if (adr) card.addView(txt("ADR учтён", 10f, muted))
+            cardsRow.addView(card, LinearLayout.LayoutParams(dp(166), -2).apply { marginEnd = dp(8) })
         }
-        b.addView(note("Маршруты рассчитаны по данным OpenStreetMap. Проверяйте дорожные знаки, ограничения по высоте, массе и допуску грузовиков."))
-        b.addView(secondary("Изменить пункт назначения") { showRouteMenu() })
-        showPage(b)
+        val horizontal = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(cardsRow)
+        }
+        panel.addView(horizontal, match().apply { topMargin = dp(9); bottomMargin = dp(5) })
+        panel.addView(primary("Вперёд") { startNavigation() })
+        panel.addView(txt("Маршрут рассчитан с учётом параметров профиля грузовика. Дорожные знаки и ограничения отображаются только при наличии соответствующих данных.", 10f, muted)
+            .apply { setPadding(dp(2), dp(5), dp(2), 0) })
+        routePreviewPanel = panel
+        homeContent.addView(panel, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
+            setMargins(dp(9), 0, dp(9), dp(9))
+        })
+        drawRoutePreviewLines()
     }
-    private fun showRouteOnMap() {
-        showHome()
+
+    private fun clearRoutePreview() {
+        routePreviewPanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        routePreviewPanel = null
+        clearRouteLines()
+    }
+
+    private fun clearRouteLines() {
+        val map = truckMap
+        routePreviewPolylines.forEach { line -> try { map?.removePolyline(line) } catch (_: Exception) {} }
+        routePreviewPolylines.clear()
+        activeRoutePolyline = null
+    }
+
+    private fun drawRoutePreviewLines() {
         mapView.getMapAsync { map ->
-            activeRoutePolyline?.let { try { map.removePolyline(it) } catch (_: Exception) {} }
-            if (activeRoutePoints.size < 2) return@getMapAsync
-            activeRoutePolyline = map.addPolyline(PolylineOptions().addAll(activeRoutePoints)
-                .color(Color.rgb(235, 236, 238)).width(dp(5).toFloat()))
-            try {
-                val bounds = org.maplibre.android.geometry.LatLngBounds.Builder().apply {
-                    activeRoutePoints.forEach { include(it) }
-                }.build()
-                map.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, dp(56)))
-            } catch (_: Exception) { map.animateCamera(CameraUpdateFactory.newLatLngZoom(activeRoutePoints.last(), 12.0)) }
+            clearRouteLines()
+            routeOptions.forEachIndexed { index, option ->
+                if (index == selectedRouteIndex || option.points.size < 2) return@forEachIndexed
+                routePreviewPolylines.add(map.addPolyline(PolylineOptions().addAll(option.points)
+                    .color(Color.rgb(105, 111, 121)).width(dp(4).toFloat())))
+            }
+            val selected = routeOptions.getOrNull(selectedRouteIndex) ?: return@getMapAsync
+            if (selected.points.size >= 2) {
+                activeRoutePolyline = map.addPolyline(PolylineOptions().addAll(selected.points)
+                    .color(Color.rgb(58, 145, 255)).width(dp(7).toFloat()))
+                routePreviewPolylines.add(activeRoutePolyline!!)
+                try {
+                    val bounds = org.maplibre.android.geometry.LatLngBounds.Builder().apply {
+                        selected.points.forEach { include(it) }
+                    }.build()
+                    map.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, dp(76)))
+                } catch (_: Exception) {
+                    map.animateCamera(CameraUpdateFactory.newLatLngZoom(selected.points.last(), 12.0))
+                }
+            }
         }
     }
+
+    private fun startNavigation() {
+        if (activeRoutePoints.size < 2) { toast("Сначала выберите корректный маршрут"); return }
+        navigationActive = true
+        navigationArrivalSamples = 0
+        routePreviewPanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        routePreviewPanel = null
+        currentBackAction = {
+            AlertDialog.Builder(this).setTitle("Завершить навигацию?")
+                .setMessage("Текущий маршрут будет закрыт.")
+                .setNegativeButton("Продолжить", null)
+                .setPositiveButton("Завершить") { _, _ -> finishNavigation() }.show()
+        }
+        showHome()
+        drawActiveNavigationRoute()
+        showNavigationGuidance()
+        navigationFollowEnabled = true
+        latestNavigationFix?.let { updateNavigationProgress(it) }
+    }
+
+    private fun drawActiveNavigationRoute() {
+        mapView.getMapAsync { map ->
+            clearRouteLines()
+            if (activeRoutePoints.size < 2) return@getMapAsync
+            routePreviewPolylines.add(map.addPolyline(PolylineOptions().addAll(activeRoutePoints)
+                .color(Color.rgb(245, 247, 250)).width(dp(10).toFloat())))
+            activeRoutePolyline = map.addPolyline(PolylineOptions().addAll(activeRoutePoints)
+                .color(Color.rgb(38, 132, 255)).width(dp(6).toFloat()))
+            routePreviewPolylines.add(activeRoutePolyline!!)
+        }
+    }
+
+    private fun showNavigationGuidance() {
+        navigationGuidancePanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        val panel = col().apply {
+            background = cardBg(Color.rgb(20, 23, 29), 17)
+            setPadding(dp(13), dp(10), dp(13), dp(10))
+            elevation = dp(12).toFloat()
+        }
+        panel.addView(txt("СЛЕДУЮЩИЙ МАНЁВР", 9f, Color.rgb(137, 183, 245), true))
+        panel.addView(txt("Следуйте по выделенному маршруту", 16f, white, true)
+            .apply { tag = "navigation_instruction" })
+        panel.addView(txt("Ожидание данных GPS", 11f, muted).apply { tag = "navigation_distance" })
+        panel.addView(secondary("Завершить навигацию") { finishNavigation() })
+        navigationGuidancePanel = panel
+        homeContent.addView(panel, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply {
+            setMargins(dp(10), dp(68), dp(10), 0)
+        })
+    }
+
+    private fun updateNavigationProgress(location: Location) {
+        if (!navigationActive || activeRoutePoints.isEmpty()) return
+        var nearestIndex = 0
+        var nearestDistance = Float.MAX_VALUE
+        activeRoutePoints.forEachIndexed { index, point ->
+            val result = FloatArray(1)
+            Location.distanceBetween(location.latitude, location.longitude, point.latitude, point.longitude, result)
+            if (result[0] < nearestDistance) { nearestDistance = result[0]; nearestIndex = index }
+        }
+        val destination = activeRoutePoints.last()
+        val destinationDistance = FloatArray(1)
+        Location.distanceBetween(location.latitude, location.longitude, destination.latitude, destination.longitude, destinationDistance)
+        if (destinationDistance[0] <= 65f) navigationArrivalSamples++ else navigationArrivalSamples = 0
+        if (navigationArrivalSamples >= 3) { finishNavigation(arrived = true); return }
+
+        val next = routeOptions.getOrNull(selectedRouteIndex)?.maneuvers
+            ?.firstOrNull { it.beginShapeIndex > nearestIndex + 2 }
+        val panel = navigationGuidancePanel as? ViewGroup ?: return
+        val instruction = panel.findViewWithTag<TextView>("navigation_instruction")
+        val distance = panel.findViewWithTag<TextView>("navigation_distance")
+        if (next == null) {
+            instruction?.text = "Продолжайте движение к пункту назначения"
+            distance?.text = "До прибытия: ${destinationDistance[0].toInt()} м"
+        } else {
+            val maneuverPoint = activeRoutePoints.getOrNull(next.beginShapeIndex)
+            val meters = if (maneuverPoint != null) {
+                val result = FloatArray(1)
+                Location.distanceBetween(location.latitude, location.longitude, maneuverPoint.latitude, maneuverPoint.longitude, result)
+                result[0].toInt()
+            } else 0
+            instruction?.text = next.instruction
+            distance?.text = if (meters >= 1000) "%.1f км".format(Locale.US, meters / 1000f) else "$meters м"
+        }
+    }
+
+    private fun finishNavigation(arrived: Boolean = false) {
+        navigationActive = false
+        navigationArrivalSamples = 0
+        navigationGuidancePanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        navigationGuidancePanel = null
+        routePreviewPanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        routePreviewPanel = null
+        clearRouteLines()
+        activeRoutePoints = emptyList()
+        activeRouteDistanceKm = 0.0
+        activeRouteDurationSeconds = 0.0
+        activeRouteDestination = ""
+        routeOptions = emptyList()
+        selectedRouteIndex = 0
+        currentBackAction = null
+        showHome()
+        if (arrived) toast("Вы прибыли. Навигация завершена.") else toast("Навигация завершена")
+    }
+
+    private fun showRouteOnMap() { startNavigation() }
 
     private fun showMapPicker() {
         currentBackAction = { showRouteMenu() }
@@ -1348,6 +1518,10 @@ class MainActivity : Activity() {
 
     private fun showHome() {
         currentBackAction = null
+        routePreviewPanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        routePreviewPanel = null
+        navigationGuidancePanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        navigationGuidancePanel = null
         root.removeAllViews()
         (mapView.parent as? ViewGroup)?.removeView(mapView)
         homeContent.addView(mapView, 0, FrameLayout.LayoutParams(-1, -1))
@@ -1487,6 +1661,7 @@ class MainActivity : Activity() {
         smoothedLocation = filtered
         latestNavigationFix = Location(filtered)
         lastKnownLocation = filtered
+        if (navigationActive) updateNavigationProgress(filtered)
         lastGpsReceivedElapsedMs = SystemClock.elapsedRealtime()
         locationArrowView?.visibility = View.VISIBLE
         locationArrowView?.rotation = 0f
