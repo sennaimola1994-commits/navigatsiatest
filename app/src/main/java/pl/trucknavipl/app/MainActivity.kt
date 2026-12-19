@@ -29,6 +29,10 @@ import android.location.LocationManager
 import java.util.Locale
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
+import android.widget.ArrayAdapter
+import android.widget.AutoCompleteTextView
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.Gravity
@@ -625,24 +629,136 @@ class MainActivity : Activity() {
     }
 
     private fun showAddress() {
-        val b = page("Ввести адрес", "Укажите адрес назначения") { showRouteMenu() }
+        val b = page("Ввести адрес", "Выберите город и улицу из автоматических подсказок") { showRouteMenu() }
         val country = field(b, "Страна", "Polska")
         val postal = field(b, "Почтовый индекс", "")
-        val city = field(b, "Город", "")
-        val street = field(b, "Улица", "")
+        val city = autocompleteField(
+            b, "Город", "Начните вводить город (например, Poznań)", "city"
+        ) { cityQuery ->
+            "Polska $cityQuery"
+        }
+        val street = autocompleteField(
+            b, "Улица", "Сначала выберите город", "street"
+        ) { streetQuery ->
+            "$streetQuery, ${city.text}, Polska"
+        }
+        street.isEnabled = false
+        city.setOnItemClickListener { _, _, _, _ ->
+            street.setText("")
+            street.isEnabled = city.text.isNotBlank()
+            street.hint = if (street.isEnabled) "Начните вводить улицу" else "Сначала выберите город"
+            street.requestFocus()
+        }
+        street.setOnItemClickListener { _, _, _, _ -> }
         val house = field(b, "Номер дома", "")
-        b.addView(note("Адрес будет преобразован в координаты, затем построим грузовой маршрут от вашего GPS."))
+        b.addView(note("Подсказки появляются по мере ввода. Сначала выберите город, затем улицу. После ввода номера дома приложение найдёт координаты и построит грузовой маршрут."))
         b.addView(primary("Найти адрес и построить маршрут") {
-            if (city.text.isBlank() || street.text.isBlank()) toast("Укажите город и улицу")
-            else geocodeAddressAndRoute(listOf(street.text, house.text, postal.text, city.text, country.text)
-                .map { it.toString().trim() }.filter { it.isNotBlank() }.joinToString(", "))
+            val cityValue = city.text.toString().trim()
+            val streetValue = street.text.toString().trim()
+            if (cityValue.isBlank() || streetValue.isBlank()) {
+                toast("Выберите город и улицу из списка")
+            } else {
+                val query = listOf(streetValue, house.text.toString(), postal.text.toString(),
+                    cityValue, country.text.toString())
+                    .map { it.trim() }.filter { it.isNotBlank() }.joinToString(", ")
+                geocodeAddressAndRoute(query)
+            }
         })
         b.addView(secondary("Назад") { showRouteMenu() })
         showPage(b)
     }
 
-    private fun showAddressResult(address: String) {
-        geocodeAddressAndRoute(address)
+    private fun autocompleteField(
+        parent: LinearLayout,
+        title: String,
+        hintText: String,
+        layer: String,
+        queryBuilder: (String) -> String
+    ): AutoCompleteTextView {
+        parent.addView(txt(title, 12f, muted, true).apply {
+            setPadding(dp(2), dp(8), 0, dp(5))
+        })
+        val input = AutoCompleteTextView(this).apply {
+            hint = hintText
+            setTextColor(white)
+            setHintTextColor(muted)
+            textSize = 15f
+            setPadding(dp(13), dp(10), dp(13), dp(10))
+            background = cardBg(panel2, 12)
+            threshold = 2
+            dropDownHeight = dp(240)
+            setSingleLine(true)
+        }
+        val adapter = ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, mutableListOf<String>())
+        input.setAdapter(adapter)
+        parent.addView(input, match().apply { bottomMargin = dp(3) })
+
+        val handler = Handler(Looper.getMainLooper())
+        var pending: Runnable? = null
+        var latestQuery = ""
+        input.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                val typed = s?.toString()?.trim().orEmpty()
+                latestQuery = typed
+                pending?.let { handler.removeCallbacks(it) }
+                if (typed.length < 2) {
+                    adapter.clear()
+                    input.dismissDropDown()
+                    return
+                }
+                val task = Runnable {
+                    val request = queryBuilder(typed).trim()
+                    Thread {
+                        val suggestions = try {
+                            fetchPhotonSuggestions(request, layer)
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                        runOnUiThread {
+                            if (latestQuery == typed && input.hasFocus()) {
+                                adapter.clear()
+                                adapter.addAll(suggestions)
+                                adapter.notifyDataSetChanged()
+                                if (suggestions.isNotEmpty()) input.showDropDown()
+                            }
+                        }
+                    }.start()
+                }
+                pending = task
+                handler.postDelayed(task, 450L)
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+        return input
+    }
+
+    private fun fetchPhotonSuggestions(query: String, layer: String): List<String> {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val url = "https://photon.komoot.io/api/?q=$encoded&limit=10&lang=pl&layer=$layer"
+        val json = JSONObject(requestGeocoderJson(url, "TruckersPolska/1.0 (Android autocomplete)"))
+        val features = json.optJSONArray("features") ?: return emptyList()
+        val suggestions = linkedSetOf<String>()
+        for (index in 0 until features.length()) {
+            val feature = features.optJSONObject(index) ?: continue
+            val properties = feature.optJSONObject("properties") ?: continue
+            val countryName = properties.optString("country")
+            if (countryName.isNotBlank() && !countryName.equals("Polska", true) &&
+                !countryName.equals("Poland", true)) continue
+            val primary = if (layer == "city") {
+                properties.optString("name").ifBlank { properties.optString("city") }
+            } else {
+                properties.optString("street").ifBlank { properties.optString("name") }
+            }
+            if (primary.isBlank() || primary == "null") continue
+            val region = properties.optString("state").ifBlank { properties.optString("county") }
+            val label = if (layer == "city" && region.isNotBlank() && region != primary) {
+                "$primary, $region"
+            } else primary
+            suggestions.add(label)
+            if (suggestions.size >= 8) break
+        }
+        return suggestions.toList()
     }
 
     private fun showCoordinates() {
@@ -739,35 +855,32 @@ class MainActivity : Activity() {
         toast("Ищем адрес…")
         Thread {
             var result: GeocodedAddress? = null
-            var photonError: Exception? = null
+            var networkFailure = false
             try {
                 result = findWithPhoton(cleanAddress)
-            } catch (e: Exception) {
-                photonError = e
+            } catch (_: Exception) {
+                networkFailure = true
             }
-
             if (result == null) {
                 try {
                     result = findWithNominatim(cleanAddress)
                 } catch (_: Exception) {
-                    // The user receives a clear message below, never a raw URL or server exception.
+                    networkFailure = true
                 }
             }
-
             val found = result
             runOnUiThread {
                 if (found != null) {
                     calculateTruckRoute(found.point, found.label)
                 } else {
+                    val message = if (networkFailure) {
+                        "Сервис поиска временно недоступен. Проверьте подключение к интернету и попробуйте ещё раз. Ваш адрес не потерян: вернитесь к форме и повторите поиск."
+                    } else {
+                        "По этому адресу нет точного совпадения. Проверьте город, улицу, номер дома и индекс. Выберите город и улицу из подсказок."
+                    }
                     AlertDialog.Builder(this@MainActivity)
-                        .setTitle("Не удалось найти адрес")
-                        .setMessage(
-                            if (photonError != null) {
-                                "Не удалось получить результат поиска. Проверьте подключение к интернету и уточните город, улицу или почтовый индекс."
-                            } else {
-                                "Адрес не найден. Проверьте написание улицы, номер дома, город и почтовый индекс."
-                            }
-                        )
+                        .setTitle(if (networkFailure) "Поиск временно недоступен" else "Адрес не найден")
+                        .setMessage(message)
                         .setPositiveButton("Понятно", null)
                         .show()
                 }
