@@ -398,7 +398,6 @@ class MainActivity : Activity() {
                 }
             }
         }        // GPS details are available from the configurable bottom metrics, not as a top overlay.        locationInfo?.visibility = View.GONE
-
         // Floating map recenter control, styled as a cockpit control.
         val recenter = TextView(this).apply {
             text = "◎"
@@ -408,7 +407,9 @@ class MainActivity : Activity() {
             background = rounded(Color.rgb(28, 30, 35), 15)
             elevation = dp(8).toFloat()
             setOnClickListener {
-                mapView.getMapAsync { map ->                    val location = lastKnownLocation ?: latestNavigationFix                    if (location == null) {
+                mapView.getMapAsync { map ->
+                    val location = lastKnownLocation ?: latestNavigationFix
+                    if (location == null) {
                         Toast.makeText(this@MainActivity, "Ожидаю сигнал GPS", Toast.LENGTH_SHORT).show()
                         return@getMapAsync
                     }
@@ -844,7 +845,8 @@ class MainActivity : Activity() {
             try {
                 val query = URLEncoder.encode("$cityName, Polska", "UTF-8")
                 val url = "https://nominatim.openstreetmap.org/search?q=$query&format=jsonv2&addressdetails=1&limit=8&countrycodes=pl"
-                val results = JSONArray(requestGeocoderJson(url, "TruckersPolska/1.0 (Android city selection)"))                var chosen: JSONObject? = null
+                val results = JSONArray(requestGeocoderJson(url, "TruckersPolska/1.0 (Android city selection)"))
+                var chosen: JSONObject? = null
                 for (i in 0 until results.length()) {
                     val item = results.optJSONObject(i) ?: continue
                     val address = item.optJSONObject("address") ?: JSONObject()
@@ -854,7 +856,9 @@ class MainActivity : Activity() {
                     if (isPlace && item.optJSONArray("boundingbox")?.length() == 4) {
                         chosen = item
                         break
-                    }                }                val result = chosen
+                    }
+                }
+                val result = chosen
                 if (result == null) {
                     runOnUiThread { toast("Не удалось определить границы города. Уточните название.") }
                     return@Thread
@@ -1197,8 +1201,7 @@ class MainActivity : Activity() {
                             if (instruction.isNotBlank()) {
                                 val lanes = maneuver.optJSONArray("turn_lanes") ?: maneuver.optJSONArray("lanes")
                                 val laneText = if (lanes != null) (0 until lanes.length()).mapNotNull { laneIndex ->
-                                    val lane = lanes.optJSONObject(laneIndex)                                    lane?.optString("indications")?.takeIf { it.isNotBlank() }
-                                        ?: lane?.optString("direction")?.takeIf { it.isNotBlank() }
+                                    val lane = lanes.optJSONObject(laneIndex)                                    lane?.optString("indications")?.takeIf { it.isNotBlank() }                                        ?: lane?.optString("direction")?.takeIf { it.isNotBlank() }
                                 }.joinToString("   ") else ""
                                 maneuvers.add(RouteManeuver(instruction,
                                     (offset + maneuver.optInt("begin_shape_index", 0)).coerceIn(0, (points.size - 1).coerceAtLeast(0)),
@@ -1597,8 +1600,7 @@ class MainActivity : Activity() {
             val cleanInstruction = maneuver.instruction.replace(Regex("\\s+"), " ").trim()
             val message = if (cleanInstruction.isBlank()) "Через триста метров поворот."
                 else "Через триста метров " + cleanInstruction            turnWarningTts?.speak(message, TextToSpeech.QUEUE_ADD, null, "turn_" + maneuver.beginShapeIndex)
-        }
-    }
+        }    }
 
     private fun checkOffRoute(location: Location, nearestIndex: Int, nearestDistance: Float) {
         if (!navigationActive || rerouteInProgress) return
@@ -1640,7 +1642,8 @@ class MainActivity : Activity() {
             .put(JSONObject().put("lat", destination.latitude).put("lon", destination.longitude)))
             .put("costing", "truck")
             .put("costing_options", JSONObject().put("truck", JSONObject()
-                .put("height", height).put("width", width)                .put("length", profileNumber("truck_total_length", 16.5))
+                .put("height", height).put("width", width)
+                .put("length", profileNumber("truck_total_length", 16.5))
                 .put("weight", mass).put("axle_load", profileNumber("truck_axle_load", 9.0))
                 .put("axle_count", profileNumber("truck_axle_count", 5.0).toInt())
                 .put("hazmat", adr).put("use_truck_route", 0.8)))
@@ -1668,7 +1671,9 @@ class MainActivity : Activity() {
                 val summary = trip.optJSONObject("summary") ?: leg.optJSONObject("summary") ?: JSONObject()
                 val steps = leg.optJSONArray("maneuvers") ?: JSONArray()
                 val maneuvers = (0 until steps.length()).mapNotNull { i ->
-                    val maneuver = steps.optJSONObject(i) ?: return@mapNotNull null                    val instruction = maneuver.optString("instruction").trim()                    if (instruction.isBlank()) null else RouteManeuver(instruction,
+                    val maneuver = steps.optJSONObject(i) ?: return@mapNotNull null
+                    val instruction = maneuver.optString("instruction").trim()
+                    if (instruction.isBlank()) null else RouteManeuver(instruction,
                         maneuver.optInt("begin_shape_index", 0).coerceIn(0, (points.size - 1).coerceAtLeast(0)))
                 }
                 val option = RouteOption(points, summary.optDouble("length", 0.0),
@@ -1997,8 +2002,7 @@ class MainActivity : Activity() {
     private fun cardBg(color: Int, radius: Int) = GradientDrawable().apply {
         setColor(color); cornerRadius = dp(radius).toFloat(); setStroke(dp(1), stroke)    }
     private fun weight() = LinearLayout.LayoutParams(0, -2, 1f)
-    private fun match() = LinearLayout.LayoutParams(-1, -2)
-    private fun toast(value: String) = Toast.makeText(this, value, Toast.LENGTH_SHORT).show()
+    private fun match() = LinearLayout.LayoutParams(-1, -2)    private fun toast(value: String) = Toast.makeText(this, value, Toast.LENGTH_SHORT).show()
 
     @Deprecated("Deprecated in Android")
     override fun onBackPressed() {
@@ -2397,8 +2401,7 @@ class MainActivity : Activity() {
             val item = values[key] ?: return@forEach            val chip = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setPadding(dp(9), dp(2), dp(9), dp(2))
-                background = rounded(Color.rgb(36, 39, 45), 10)
+                setPadding(dp(9), dp(2), dp(9), dp(2))                background = rounded(Color.rgb(36, 39, 45), 10)
             }
             chip.addView(label(item.first, 14f, white, true))
             chip.addView(label(item.second, 8f, mutedColor, true).apply {
@@ -2436,7 +2439,8 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("Нижняя панель")
             .setMessage("Выберите показатели, которые хотите видеть на карте.")
-            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->                if (isChecked) selected.add(options[which].first)
+            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                if (isChecked) selected.add(options[which].first)
                 else selected.remove(options[which].first)
             }
             .setNegativeButton("Отмена", null)
@@ -2798,7 +2802,6 @@ class MainActivity : Activity() {
 
     private fun weightParams() =
         LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density).toInt()
 
