@@ -1,14 +1,47 @@
 package pl.trucknavipl.app
 
+import android.Manifest
+import android.animation.ValueAnimator
+import android.view.animation.LinearInterpolator
 import android.app.Activity
+import android.app.AlertDialog
+import android.app.Dialog
+import android.text.InputType
+import android.text.TextWatcher
+import android.text.Editable
+import android.view.ViewGroup
+import android.widget.Button
+import org.json.JSONArray
+import org.json.JSONObject
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.LinearGradient
+import android.graphics.Shader
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import java.util.Locale
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
+import android.widget.ArrayAdapter
+import android.widget.AutoCompleteTextView
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
+import android.widget.EditText
+import android.widget.ImageView
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 
@@ -16,30 +49,128 @@ import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.Style
+import org.maplibre.android.annotations.Marker
+import org.maplibre.android.annotations.MarkerOptions
+import org.maplibre.android.annotations.Polyline
+import org.maplibre.android.annotations.PolylineOptions
+import org.maplibre.android.annotations.IconFactory
+import org.maplibre.android.camera.CameraUpdateFactory
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 
 class MainActivity : Activity() {
 
-    private val backgroundColor = Color.rgb(7, 16, 28)
-    private val panelColor = Color.rgb(13, 29, 46)
-    private val accentColor = Color.rgb(45, 190, 255)
-    private val mutedColor = Color.rgb(164, 190, 211)
+    // TRUCK NAVI graphite and soft-white monochrome design system.
+    private val backgroundColor = Color.rgb(17, 19, 23)
+    private val panelColor = Color.rgb(34, 37, 43)
+    private val accentColor = Color.rgb(235, 236, 238)
+    private val mutedColor = Color.rgb(174, 177, 183)
+    private val bg = backgroundColor
+    private val panel = panelColor
+    private val panel2 = Color.rgb(47, 50, 56)
+    private val accent = accentColor
+    private val white = Color.rgb(246, 246, 243)
+    private val muted = mutedColor
+    private val stroke = Color.rgb(69, 72, 78)
 
     private lateinit var mapView: MapView
+    private lateinit var root: FrameLayout
+    private lateinit var homeContent: FrameLayout
+    private var mapPickerCoordinates: TextView? = null
+    private var selectedPoint = LatLng(52.2297, 21.0122)
+    private var activeRoutePolyline: Polyline? = null
+    private var activeRoutePoints: List<LatLng> = emptyList()
+    private var activeRouteDistanceKm = 0.0
+    private var activeRouteDurationSeconds = 0.0
+    private var activeRouteDestination = ""
+    private data class RouteOption(
+        val points: List<LatLng>, val distanceKm: Double, val durationSeconds: Double,
+        val instructions: List<String>, val label: String
+    )
+    private var routeOptions: List<RouteOption> = emptyList()
+    private var selectedRouteIndex = 0
+    private var driverLogin = ""
+    private var driverName = ""
+    private val companies = mutableListOf<Company>()
+
+    data class Review(val author: String, val date: String, val rating: Int, val text: String)
+    data class Company(val name: String, val address: String, val note: String,
+        val lat: Double, val lon: Double, val reviews: MutableList<Review> = mutableListOf())
+    private lateinit var locationManager: LocationManager
+    private var truckMap: org.maplibre.android.maps.MapLibreMap? = null
+    private var locationArrowView: ImageView? = null
+    // Geographic GPS marker remains attached to the real coordinate while the user browses the map.
+    private var gpsMarker: Marker? = null
+    private var lastKnownLocation: Location? = null
+    private var locationInfo: TextView? = null
+    private var locationUpdatesStarted = false
+    private var mapStyleReady = false
+    private var smoothedLocation: Location? = null
+    private var lastHeading = 0f
+    private var lastCameraUpdateMs = 0L
+    private var markerAnimator: ValueAnimator? = null
+    private var latestNavigationFix: Location? = null
+    private var navigationDisplayLatitude = 0.0
+    private var navigationDisplayLongitude = 0.0
+    private var navigationDisplayBearing = 0f
+    private var lastNavigationFrameMs = 0L
+    private var lastGpsReceivedElapsedMs = 0L
+    // User gestures temporarily take control from the GPS follow camera.
+    private var navigationFollowEnabled = true
+    // Remember which screen opened the directory so Back returns to that parent.
+    private var directoryOpenedFromMainMenu = false
+    // Explicit screen history callback: Android Back follows the same parent path as the visible back arrow.
+    private var currentBackAction: (() -> Unit)? = null
+    private val locationPermissionRequest = 4102
+
+    private val gpsListener = object : LocationListener {
+        override fun onLocationChanged(location: Location) {
+            showMyLocation(location)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         MapLibre.getInstance(this)
+        locationManager = getSystemService(LOCATION_SERVICE) as LocationManager
 
         window.statusBarColor = backgroundColor
         window.navigationBarColor = backgroundColor
+        // Draw inside Android's safe content area so system navigation controls never cover app UI.
+        window.decorView.systemUiVisibility = 0
+        // Keep the display awake while TRUCK NAVI is in the foreground.
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        val root = FrameLayout(this).apply {
+        root = FrameLayout(this).apply {
             setBackgroundColor(backgroundColor)
+            // Apply status-bar, cutout and bottom navigation-bar insets to the content frame.
+            // Children are laid out only inside the remaining safe area, including gesture navigation.
+            setOnApplyWindowInsetsListener { view, insets ->
+                view.setPadding(
+                    insets.systemWindowInsetLeft,
+                    insets.systemWindowInsetTop,
+                    insets.systemWindowInsetRight,
+                    insets.systemWindowInsetBottom
+                )
+                insets.consumeSystemWindowInsets()
+            }
         }
+        homeContent = FrameLayout(this).apply { setBackgroundColor(backgroundColor) }
 
         mapView = MapView(this)
         mapView.onCreate(savedInstanceState)
-        root.addView(
+
+        // A fixed screen-space navigation puck: it never gets removed/re-added by
+        // map annotations, so it cannot blink while the map follows the vehicle.
+        locationArrowView = ImageView(this).apply {
+            setImageBitmap(createLocationArrow())
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            visibility = View.INVISIBLE
+            elevation = dp(6).toFloat()
+        }
+        homeContent.addView(
             mapView,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -47,162 +178,1704 @@ class MainActivity : Activity() {
             )
         )
 
-        // Верхняя панель: название, указатели полос и скорость.
-        val topPanel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(10))
-            background = rounded(panelColor, 18)
-            elevation = dp(8).toFloat()
-        }
-
-        val brandRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        brandRow.addView(label("TRUCK NAVI", 18f, Color.WHITE, true), weightParams())
-        brandRow.addView(label("PL  •  GPS", 11f, accentColor, true))
-
-        val guidanceRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val lanes = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = rounded(Color.rgb(20, 48, 70), 12)
-            setPadding(dp(8), dp(7), dp(8), dp(7))
-        }
-        lanes.addView(lane("↖", "A2"))
-        lanes.addView(lane("↑", "прямо"))
-        lanes.addView(lane("↗", "съезд"))
-        guidanceRow.addView(lanes, LinearLayout.LayoutParams(0, dp(64), 1f))
-
-        val speedCard = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            background = rounded(Color.rgb(20, 48, 70), 12)
-            setPadding(dp(12), dp(5), dp(12), dp(5))
-        }
-        val currentSpeed = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-        }
-        currentSpeed.addView(label("--", 27f, Color.WHITE, true))
-        currentSpeed.addView(label("км/ч", 10f, mutedColor))
-        val speedLimit = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(dp(12), 0, 0, 0)
-        }
-        speedLimit.addView(label("80", 22f, accentColor, true))
-        speedLimit.addView(label("лимит", 10f, mutedColor))
-        speedCard.addView(currentSpeed)
-        speedCard.addView(speedLimit)
-        val speedParams = LinearLayout.LayoutParams(dp(142), dp(64))
-        speedParams.setMargins(dp(8), 0, 0, 0)
-        guidanceRow.addView(speedCard, speedParams)
-
-        topPanel.addView(brandRow)
-        val gap = View(this)
-        topPanel.addView(gap, LinearLayout.LayoutParams(1, dp(9)))
-        topPanel.addView(guidanceRow)
-
-        root.addView(
-            topPanel,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP
-            ).apply {
-                setMargins(dp(12), dp(12), dp(12), 0)
-            }
+        homeContent.addView(
+            locationArrowView,
+            FrameLayout.LayoutParams(dp(64), dp(64), Gravity.CENTER)
         )
 
-        // Нижняя карточка маршрута и панель быстрых разделов.
+        // COMMAND DASHBOARD: keep the existing MapLibre map and navigation logic,
+        // while replacing only the visual layer with a compact truck-cockpit layout.
+        val wideLayout = resources.configuration.orientation ==
+            android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
+            resources.configuration.smallestScreenWidthDp >= 600
+
+        val topPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(13), dp(9), dp(13), dp(9))
+            background = rounded(Color.rgb(20, 22, 26), 18)
+            elevation = dp(8).toFloat()
+        }
+        val brandMark = TextView(this).apply {
+            text = "TP"
+            textSize = 17f
+            typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = rounded(Color.rgb(48, 51, 57), 11)
+        }
+        topPanel.addView(brandMark, LinearLayout.LayoutParams(dp(38), dp(38)))
+        val brandText = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), 0, 0, 0)
+        }
+        brandText.addView(label("TRUCKERS POLSKA", 12f, white, true).apply {
+            gravity = Gravity.START
+            letterSpacing = 0.08f
+        })
+        brandText.addView(label("COMMAND  •  NAVIGATION", 8f, mutedColor, true).apply {
+            gravity = Gravity.START
+            letterSpacing = 0.12f
+            setPadding(0, dp(2), 0, 0)
+        })
+        topPanel.addView(brandText, LinearLayout.LayoutParams(0, -2, 1f))
+        topPanel.addView(label("●  GPS", 10f, accentColor, true))
+        homeContent.addView(topPanel, FrameLayout.LayoutParams(
+            if (wideLayout) dp(300) else FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START
+        ).apply { setMargins(dp(10), dp(8), dp(10), 0) })
+
+        // Compact instrument cluster, inspired by the reference dashboard.
+        val instrumentPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(Color.rgb(25, 27, 32), 17)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            elevation = dp(9).toFloat()
+        }
+        val speedBlock = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+        }
+        speedBlock.addView(label("--", 29f, white, true))
+        speedBlock.addView(label("KM/H", 9f, mutedColor, true))
+        instrumentPanel.addView(speedBlock, LinearLayout.LayoutParams(dp(66), -2))
+        instrumentPanel.addView(View(this).apply {
+            setBackgroundColor(Color.rgb(74, 77, 84))
+        }, LinearLayout.LayoutParams(dp(1), dp(38)).apply {
+            setMargins(dp(8), 0, dp(12), 0)
+        })
+        val instrumentData = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        instrumentData.addView(label("CRUISE CONTROL", 9f, mutedColor, true).apply {
+            gravity = Gravity.START
+        })
+        instrumentData.addView(label("Ожидание данных", 11f, white, true).apply {
+            gravity = Gravity.START
+            setPadding(0, dp(3), 0, 0)
+        })
+        instrumentPanel.addView(instrumentData, LinearLayout.LayoutParams(0, -2, 1f))
+        homeContent.addView(instrumentPanel, FrameLayout.LayoutParams(
+            if (wideLayout) dp(190) else dp(158), FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.END
+        ).apply { setMargins(0, dp(if (wideLayout) 8 else 62), dp(10), 0) })
+
+        // The dock is deliberately compact on phones so the map remains the main surface.
         val bottomPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(panelColor, 20)
-            setPadding(dp(14), dp(13), dp(14), dp(12))
-            elevation = dp(10).toFloat()
+            background = rounded(Color.rgb(23, 25, 29), 20)
+            setPadding(dp(12), dp(11), dp(12), dp(9))
+            elevation = dp(12).toFloat()
         }
-
-        val destinationRow = LinearLayout(this).apply {
+        val routeHeading = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        destinationRow.addView(label("МАРШРУТ", 11f, accentColor, true), weightParams())
-        destinationRow.addView(label("Ожидание маршрута", 12f, mutedColor))
-        bottomPanel.addView(destinationRow)
+        routeHeading.addView(label("ROUTE DATA", 10f, accentColor, true).apply {
+            gravity = Gravity.START
+            letterSpacing = 0.12f
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        routeHeading.addView(label("●  READY", 9f, mutedColor, true))
+        bottomPanel.addView(routeHeading)
+
+        val destination = label("Ожидание маршрута", 13f, white, true).apply {
+            gravity = Gravity.START
+            setPadding(0, dp(5), 0, dp(8))
+        }
+        bottomPanel.addView(destination)
 
         val metrics = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(12), 0, dp(12))
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(Color.rgb(35, 38, 44), 13)
+            setPadding(dp(5), dp(8), dp(5), dp(8))
         }
-        metrics.addView(metric("-- км", "до пункта"), weightParams())
-        metrics.addView(metric("--:--", "в пути"), weightParams())
-        metrics.addView(metric("--:--", "прибытие"), weightParams())
+        listOf(
+            Triple("-- km", "DISTANCE", 1f),
+            Triple("--:--", "TRAVEL TIME", 1f),
+            Triple("--:--", "ARRIVAL", 1f)
+        ).forEach { item ->
+            val cell = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+            }
+            cell.addView(label(item.first, 16f, white, true))
+            cell.addView(label(item.second, 8f, mutedColor, true).apply {
+                setPadding(0, dp(2), 0, 0)
+            })
+            metrics.addView(cell, LinearLayout.LayoutParams(0, -2, item.third))
+        }
         bottomPanel.addView(metrics)
 
-        val separator = View(this).apply { setBackgroundColor(Color.rgb(39, 63, 83)) }
-        bottomPanel.addView(separator, LinearLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, dp(1)
-        ))
+        bottomPanel.addView(View(this).apply {
+            setBackgroundColor(Color.rgb(61, 64, 71))
+        }, LinearLayout.LayoutParams(-1, dp(1)).apply {
+            topMargin = dp(9)
+            bottomMargin = dp(7)
+        })
 
-        val actions = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(0, dp(10), 0, 0)
+        val quickActions = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
         }
-        actions.addView(action("⌖", "Маршрут") { showComingSoon("Построение маршрута") }, weightParams())
-        actions.addView(action("P", "Паркинг") { showComingSoon("Поиск парковок") }, weightParams())
-        actions.addView(action("⛽", "Топливо") { showComingSoon("Поиск заправок") }, weightParams())
-        actions.addView(action("☰", "Меню") { showComingSoon("Главное меню") }, weightParams())
-        bottomPanel.addView(actions)
-
-        root.addView(
-            bottomPanel,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM
-            ).apply {
-                setMargins(dp(12), 0, dp(12), dp(12))
-            }
+        val actionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val dashboardActions = listOf(
+            Triple("⌕", "ROUTE", { showRouteMenu() }),
+            Triple("P", "PARKING", { showComingSoon("Поиск парковок") }),
+            Triple("⛽", "FUEL", { showComingSoon("Поиск заправок") }),
+            Triple("⚠", "HAZARDS", { showComingSoon("Предупреждения") }),
+            Triple("◉", "CAMERA", { showComingSoon("Камера") }),
+            Triple("⚙", "SETUP", { showMainMenu() })
         )
+        dashboardActions.forEach { item ->
+            val tile = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                background = rounded(Color.rgb(39, 42, 48), 12)
+                setPadding(dp(11), dp(7), dp(11), dp(7))
+                isClickable = true
+                isFocusable = true
+                contentDescription = item.second
+                setOnClickListener { item.third() }
+            }
+            tile.addView(label(item.first, 20f, white, true))
+            tile.addView(label(item.second, 8f, mutedColor, true).apply {
+                setPadding(0, dp(3), 0, 0)
+            })
+            actionRow.addView(tile, LinearLayout.LayoutParams(dp(66), dp(58)).apply {
+                setMargins(0, 0, dp(7), 0)
+            })
+        }
+        quickActions.addView(actionRow)
+        bottomPanel.addView(quickActions, LinearLayout.LayoutParams(-1, dp(60)))
 
-        // Кнопка центрирования карты.
-        val recenter = TextView(this).apply {
-            text = "◎"
-            textSize = 27f
+        homeContent.addView(bottomPanel, FrameLayout.LayoutParams(
+            if (wideLayout) dp(260) else FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            if (wideLayout) Gravity.END or Gravity.BOTTOM else Gravity.BOTTOM
+        ).apply {
+            if (wideLayout) setMargins(0, dp(62), dp(8), dp(8))
+            else setMargins(dp(8), 0, dp(8), dp(7))
+        })
+
+        // GPS coordinates remain available from the compact status chip.
+        locationInfo = TextView(this).apply {
+            text = "GPS  •  ПОИСК СИГНАЛА"
+            textSize = 9f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            setTextColor(accentColor)
-            background = rounded(panelColor, 16)
-            elevation = dp(8).toFloat()
+            setPadding(dp(9), dp(7), dp(9), dp(7))
+            background = rounded(Color.rgb(31, 34, 39), 10)
+            elevation = dp(7).toFloat()
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Нажмите, чтобы скопировать текущие координаты"
             setOnClickListener {
-                mapView.getMapAsync { map ->
-                    map.animateCamera(
-                        org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(
-                            LatLng(51.9194, 19.1451), 6.0
-                        )
-                    )
+                val coordinates = lastKnownLocation?.let {
+                    String.format(Locale.US, "%.5f, %.5f", it.latitude, it.longitude)
+                }
+                if (coordinates == null) {
+                    Toast.makeText(this@MainActivity, "Координаты пока недоступны", Toast.LENGTH_SHORT).show()
+                } else {
+                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Координаты TRUCK NAVI", coordinates))
+                    Toast.makeText(this@MainActivity, "Координаты скопированы: $coordinates", Toast.LENGTH_SHORT).show()
                 }
             }
         }
-        root.addView(
-            recenter,
-            FrameLayout.LayoutParams(dp(52), dp(52), Gravity.END or Gravity.CENTER_VERTICAL)
-                .apply { setMargins(0, 0, dp(14), dp(105)) }
-        )
+        homeContent.addView(locationInfo, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.END
+        ).apply { setMargins(0, dp(112), dp(10), 0) })
 
+        // Floating map recenter control, styled as a cockpit control.
+        val recenter = TextView(this).apply {
+            text = "◎"
+            textSize = 25f
+            gravity = Gravity.CENTER
+            setTextColor(accentColor)
+            background = rounded(Color.rgb(28, 30, 35), 15)
+            elevation = dp(8).toFloat()
+            setOnClickListener {
+                mapView.getMapAsync { map ->
+                    val location = lastKnownLocation ?: latestNavigationFix
+                    if (location == null) {
+                        Toast.makeText(this@MainActivity, "Ожидаю сигнал GPS", Toast.LENGTH_SHORT).show()
+                        return@getMapAsync
+                    }
+                    navigationFollowEnabled = true
+                    navigationDisplayLatitude = location.latitude
+                    navigationDisplayLongitude = location.longitude
+                    navigationDisplayBearing = lastHeading
+                    lastNavigationFrameMs = SystemClock.elapsedRealtime()
+                    locationArrowView?.visibility = View.VISIBLE
+                    locationArrowView?.rotation = 0f
+                    gpsMarker?.let { map.removeMarker(it) }
+                    gpsMarker = null
+                    val cameraPosition = CameraPosition.Builder()
+                        .target(LatLng(location.latitude, location.longitude))
+                        .zoom(17.0)
+                        .bearing(lastHeading.toDouble())
+                        .tilt(45.0)
+                        .build()
+                    map.moveCamera(org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(cameraPosition))
+                    navigationDisplayLatitude = location.latitude
+                    navigationDisplayLongitude = location.longitude
+                    navigationDisplayBearing = lastHeading
+                    lastNavigationFrameMs = SystemClock.elapsedRealtime()
+                }
+            }
+        }
+        homeContent.addView(recenter, FrameLayout.LayoutParams(dp(46), dp(46),
+            Gravity.END or Gravity.CENTER_VERTICAL).apply {
+            setMargins(0, 0, dp(10), dp(150))
+        })
+
+        loadData()
+        val prefs = getPreferences(0)
+        driverName = prefs.getString("driver_name", "") ?: ""
+        driverLogin = prefs.getString("driver_login", "") ?: ""
+        root.addView(homeContent, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
+        // First launch must complete truck setup before the driver can enter the map.
+        if (!getPreferences(0).getBoolean("truck_profile_configured", false)) {
+            showTruckProfile(firstSetup = true)
+        }
 
         mapView.getMapAsync { map ->
-            map.setStyle("https://tiles.openfreemap.org/styles/liberty")
+            truckMap = map
+            // Keep the basic map gestures explicitly enabled. Pause the live-follow
+            // camera as soon as a multi-touch gesture begins, otherwise its 60 fps
+            // updates can compete with MapLibre's pinch-zoom animation.
+            map.uiSettings.isZoomGesturesEnabled = true
+            map.uiSettings.isScrollGesturesEnabled = true
+            map.uiSettings.isRotateGesturesEnabled = false
+            mapView.setOnTouchListener { _, event ->
+                if (event.actionMasked == android.view.MotionEvent.ACTION_POINTER_DOWN ||
+                    (event.actionMasked == android.view.MotionEvent.ACTION_MOVE && event.pointerCount >= 2)) {
+                    navigationFollowEnabled = false
+                }
+                false
+            }
+            map.addOnCameraMoveStartedListener { reason ->
+                if (reason == org.maplibre.android.maps.MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
+                    navigationFollowEnabled = false
+                }
+            }
+            map.addOnCameraMoveListener {
+                // Keep the GPS arrow as a screen-space view and project the real
+                // coordinate into the current map viewport. This avoids bitmap
+                // marker rotation/offset errors during pinch zoom and map gestures.
+                latestNavigationFix?.let { updateLocationArrowPosition(map, it) }
+            }
+            map.setStyle("https://tiles.openfreemap.org/styles/liberty", object : Style.OnStyleLoaded {
+                override fun onStyleLoaded(style: Style) {
+                    mapStyleReady = true
+                    ensureLocationPermission()
+                }
+            })
             map.cameraPosition = CameraPosition.Builder()
                 .target(LatLng(51.9194, 19.1451))
                 .zoom(5.5)
                 .build()
         }
+    }
+
+    private fun loadData() {
+        val raw = getPreferences(0).getString("companies", null)
+        if (!raw.isNullOrBlank()) try {
+            val a = JSONArray(raw)
+            for (i in 0 until a.length()) {
+                val o = a.getJSONObject(i)
+                val reviews = mutableListOf<Review>()
+                val ra = o.optJSONArray("reviews") ?: JSONArray()
+                for (j in 0 until ra.length()) {
+                    val r = ra.getJSONObject(j)
+                    reviews.add(Review(r.optString("author"), r.optString("date"), r.optInt("rating", 5), r.optString("text")))
+                }
+                companies.add(Company(o.optString("name"), o.optString("address"), o.optString("note"),
+                    o.optDouble("lat", 52.0), o.optDouble("lon", 19.0), reviews))
+            }
+        } catch (_: Exception) { companies.clear() }
+        if (companies.isEmpty()) companies.add(Company("ABC Logistics",
+            "Poznań, ul. Przemysłowa 15, Polska", "Wjazd dla ciężarówek od strony magazynu.",
+            52.4064, 16.9252, mutableListOf(Review("TruckMaster", "Przykładowy wpis", 5,
+                "Wygodny wjazd, jest parking dla ciężarówek."))))
+    }
+
+    private fun saveData() {
+        val a = JSONArray()
+        companies.forEach { c ->
+            val o = JSONObject().put("name", c.name).put("address", c.address).put("note", c.note)
+                .put("lat", c.lat).put("lon", c.lon)
+            val ra = JSONArray()
+            c.reviews.forEach { r -> ra.put(JSONObject().put("author", r.author).put("date", r.date)
+                .put("rating", r.rating).put("text", r.text)) }
+            o.put("reviews", ra); a.put(o)
+        }
+        getPreferences(0).edit().putString("companies", a.toString()).apply()
+    }
+
+    private fun showRouteMenu() {
+        val b = page("Маршрут", "Выберите способ указания пункта назначения") { showHome() }
+        option(b, "⌖", "Ввести адрес", "Страна, индекс, город, улица, номер дома") { showAddress() }
+        option(b, "◎", "GPS-координаты", "Широта и долгота") { showCoordinates() }
+        option(b, "▧", "Выбрать на карте", "Перемещайте карту и коснитесь нужного места") { showMapPicker() }
+        option(b, "▦", "База предприятий", "Поиск фирм и отзывы водителей") { showDirectory(fromMainMenu = false) }
+        b.addView(secondary("Назад к карте") { showHome() })
+        showPage(b)
+    }
+
+    private fun showTruckProfile(firstSetup: Boolean = false) {
+        val prefs = getPreferences(0)
+        val subtitle = if (firstSetup) "Сначала настроим ваш транспорт. Эти параметры можно изменить позже в главном меню." else "Параметры транспорта для расчёта грузового маршрута"
+        val b = page("Профиль грузовика", subtitle, onBack = { if (!firstSetup) showMainMenu() }, showBack = !firstSetup)
+
+        val hero = col().apply {
+            background = cardBg(panel, 18)
+            setPadding(dp(18), dp(18), dp(18), dp(18))
+        }
+        hero.addView(txt("🚛", 42f, white, true))
+        hero.addView(txt("МОЙ ТРАНСПОРТ", 11f, accent, true).apply { setPadding(0, dp(8), 0, dp(4)) })
+        hero.addView(txt("Настройте характеристики автомобиля", 16f, white, true))
+        hero.addView(txt("Эти данные помогут учитывать ограничения для грузовых автомобилей.", 12f, muted).apply { setPadding(0, dp(5), 0, 0) })
+        b.addView(hero, match().apply { bottomMargin = dp(14) })
+
+        b.addView(txt("ТРАНСПОРТ", 12f, accent, true).apply { setPadding(dp(2), dp(8), 0, dp(5)) })
+        truckProfileChoice(b, "Тип транспортного средства", "truck_type",
+            listOf("Тягач + полуприцеп", "Одиночный грузовик", "Грузовой фургон", "Автопоезд", "Малотоннажный грузовик"),
+            "Тягач + полуприцеп")
+        truckProfileChoice(b, "Максимальная разрешённая масса автопоезда", "truck_mass",
+            listOf("3,5 т", "7,5 т", "12 т", "18 т", "26 т", "32 т", "40 т", "44 т", "Другое"),
+            "40 т")
+        truckProfileChoice(b, "Длина прицепа / полуприцепа", "trailer_length",
+            listOf("Нет прицепа", "7,2 м", "8,0 м", "10,0 м", "12,0 м", "13,6 м", "15,0 м", "16,5 м", "18,75 м", "Другое"),
+            "13,6 м")
+        truckProfileChoice(b, "Общая длина транспортного средства", "truck_total_length",
+            listOf("6,0 м", "7,5 м", "10,0 м", "12,0 м", "16,5 м", "18,75 м", "20,0 м", "25,25 м"), "16,5 м")
+        truckProfileChoice(b, "Количество осей", "truck_axle_count", listOf("2", "3", "4", "5", "6", "7", "8"), "5")
+        truckProfileChoice(b, "Максимальная нагрузка на одну ось", "truck_axle_load",
+            listOf("7,5 т", "8,0 т", "9,0 т", "10,0 т", "11,5 т"), "9,0 т")
+        truckProfileChoice(b, "Высота транспортного средства", "truck_height",
+            listOf("До 3,0 м", "3,0–3,5 м", "3,5–4,0 м", "4,0 м", "Другая"),
+            "4,0 м")
+        truckProfileChoice(b, "Ширина транспортного средства", "truck_width",
+            listOf("До 2,3 м", "2,3–2,5 м", "2,5–2,55 м", "2,55 м", "Другая"),
+            "2,55 м")
+
+        b.addView(txt("ТИП ГРУЗА", 12f, accent, true).apply { setPadding(dp(2), dp(16), 0, dp(5)) })
+        truckProfileChoice(b, "Основной тип груза", "cargo_type",
+            listOf("Генеральный груз", "Рефрижераторный", "Замороженные продукты", "Контейнер", "Цистерна", "Насыпной груз", "Негабаритный груз", "Автомобили", "Смешанный груз"),
+            "Генеральный груз")
+
+        b.addView(txt("ОПАСНЫЕ ГРУЗЫ", 12f, accent, true).apply { setPadding(dp(2), dp(16), 0, dp(5)) })
+        truckProfileChoice(b, "Допуск ADR", "truck_adr",
+            listOf("Нет ADR", "Есть ADR"),
+            "Нет ADR")
+        truckProfileChoice(b, "Класс ADR", "truck_adr_class",
+            listOf("Не применяется", "Класс 1 — взрывчатые вещества", "Класс 2 — газы", "Класс 3 — легковоспламеняющиеся жидкости", "Класс 4 — легковоспламеняющиеся твёрдые вещества", "Класс 5 — окисляющие вещества", "Класс 6 — токсичные и инфекционные вещества", "Класс 7 — радиоактивные материалы", "Класс 8 — коррозионные вещества", "Класс 9 — прочие опасные вещества"),
+            "Не применяется")
+
+        b.addView(note("Профиль сохраняется на этом устройстве и будет загружаться при каждом следующем запуске. Его можно изменить в главном меню. При построении маршрута приложение должно учитывать эти характеристики вместе с дорожными ограничениями. Выбор профиля сам по себе не подтверждает наличие допуска ADR или документов на груз."))
+        b.addView(primary(if (firstSetup) "Сохранить профиль и начать" else "Сохранить изменения") {
+            prefs.edit().putBoolean("truck_profile_configured", true).apply()
+            toast(if (firstSetup) "Профиль грузовика сохранён" else "Изменения профиля сохранены")
+            if (firstSetup) showHome() else showMainMenu()
+        })
+        if (!firstSetup) b.addView(secondary("Отмена") { showMainMenu() })
+        showPage(b)
+    }
+
+    private fun truckProfileChoice(
+        parent: LinearLayout,
+        title: String,
+        key: String,
+        choices: List<String>,
+        defaultValue: String
+    ) {
+        val prefs = getPreferences(0)
+        parent.addView(txt(title, 12f, muted, true).apply { setPadding(dp(2), dp(8), 0, dp(5)) })
+        val value = txt(prefs.getString(key, defaultValue) ?: defaultValue, 15f, white, true)
+        val selector = row().apply {
+            background = cardBg(panel2, 12)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), dp(14), dp(12), dp(14))
+            isClickable = true
+            isFocusable = true
+        }
+        selector.addView(value, weight())
+        selector.addView(txt("⌄", 21f, accent, true))
+        selector.setOnClickListener {
+            val current = value.text.toString()
+            val selected = choices.indexOf(current).coerceAtLeast(0)
+            android.app.AlertDialog.Builder(this)
+                .setTitle(title)
+                .setSingleChoiceItems(choices.toTypedArray(), selected) { dialog, which ->
+                    val chosen = choices[which]
+                    value.text = chosen
+                    prefs.edit().putString(key, chosen).apply()
+                    dialog.dismiss()
+                }
+                .setNegativeButton("Отмена", null)
+                .show()
+        }
+        parent.addView(selector, match().apply { bottomMargin = dp(5) })
+    }
+
+    private fun showAddress() {
+        val b = page("Ввести адрес", "Выберите город и улицу из автоматических подсказок") { showRouteMenu() }
+        val country = field(b, "Страна", "Polska")
+        val postal = field(b, "Почтовый индекс", "")
+        val city = autocompleteField(
+            b, "Город", "Начните вводить город (например, Poznań)", "city"
+        ) { cityQuery ->
+            cityQuery
+        }
+        val street = autocompleteField(
+            b, "Улица", "Сначала выберите город", "street"
+        ) { streetQuery ->
+            "$streetQuery, ${city.text}, Polska"
+        }
+        street.isEnabled = false
+        city.setOnItemClickListener { _, _, _, _ ->
+            street.setText("")
+            street.isEnabled = city.text.isNotBlank()
+            street.hint = if (street.isEnabled) "Начните вводить улицу" else "Сначала выберите город"
+            street.requestFocus()
+        }
+        val house = field(b, "Номер дома", "")
+        b.addView(note("Подсказки появляются по мере ввода. Сначала выберите город, затем улицу. После ввода номера дома приложение найдёт координаты и построит грузовой маршрут."))
+        b.addView(primary("Найти адрес и построить маршрут") {
+            val cityValue = city.text.toString().trim()
+            val streetValue = street.text.toString().trim()
+            if (cityValue.isBlank() || streetValue.isBlank()) {
+                toast("Выберите город и улицу из списка")
+            } else {
+                val query = listOf(streetValue, house.text.toString(), postal.text.toString(),
+                    cityValue, country.text.toString())
+                    .map { it.trim() }.filter { it.isNotBlank() }.joinToString(", ")
+                geocodeAddressAndRoute(query)
+            }
+        })
+        b.addView(secondary("Назад") { showRouteMenu() })
+        showPage(b)
+    }
+
+    private fun autocompleteField(
+        parent: LinearLayout,
+        title: String,
+        hintText: String,
+        layer: String,
+        queryBuilder: (String) -> String
+    ): AutoCompleteTextView {
+        parent.addView(txt(title, 12f, muted, true).apply {
+            setPadding(dp(2), dp(8), 0, dp(5))
+        })
+        val input = AutoCompleteTextView(this).apply {
+            hint = hintText
+            setTextColor(white)
+            setHintTextColor(muted)
+            textSize = 15f
+            setPadding(dp(13), dp(10), dp(13), dp(10))
+            background = cardBg(panel2, 12)
+            threshold = 2
+            dropDownHeight = dp(240)
+            setSingleLine(true)
+        }
+        val adapter = ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, mutableListOf<String>())
+        input.setAdapter(adapter)
+        parent.addView(input, match().apply { bottomMargin = dp(3) })
+
+        val handler = Handler(Looper.getMainLooper())
+        var pending: Runnable? = null
+        var latestQuery = ""
+        input.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                val typed = s?.toString()?.trim().orEmpty()
+                latestQuery = typed
+                pending?.let { handler.removeCallbacks(it) }
+                if (typed.length < 2) {
+                    adapter.clear()
+                    input.dismissDropDown()
+                    return
+                }
+                val task = Runnable {
+                    val request = queryBuilder(typed).trim()
+                    Thread {
+                        var requestFailed = false
+                        val suggestions = try {
+                            fetchPhotonSuggestions(request, layer)
+                        } catch (_: Exception) {
+                            requestFailed = true
+                            emptyList()
+                        }
+                        runOnUiThread {
+                            if (latestQuery == typed && input.hasFocus()) {
+                                adapter.clear()
+                                adapter.addAll(suggestions)
+                                adapter.notifyDataSetChanged()
+                                input.error = when {
+                                    requestFailed -> "Сервис подсказок недоступен. Проверьте интернет."
+                                    suggestions.isEmpty() -> "Совпадений нет. Попробуйте другое написание."
+                                    else -> null
+                                }
+                                if (suggestions.isNotEmpty()) input.showDropDown()
+                            }
+                        }
+                    }.start()
+                }
+                pending = task
+                handler.postDelayed(task, 450L)
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+        return input
+    }
+
+    private fun fetchPhotonSuggestions(query: String, layer: String): List<String> {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val url = "https://photon.komoot.io/api/?q=$encoded&limit=10&lang=pl&layer=$layer"
+        val json = JSONObject(requestGeocoderJson(url, "TruckersPolska/1.0 (Android autocomplete)"))
+        val features = json.optJSONArray("features") ?: return emptyList()
+        val suggestions = linkedSetOf<String>()
+        for (index in 0 until features.length()) {
+            val feature = features.optJSONObject(index) ?: continue
+            val properties = feature.optJSONObject("properties") ?: continue
+            val countryName = properties.optString("country")
+            if (countryName.isNotBlank() && !countryName.equals("Polska", true) &&
+                !countryName.equals("Poland", true)) continue
+            val primary = if (layer == "city") {
+                properties.optString("name").ifBlank { properties.optString("city") }
+            } else {
+                properties.optString("street").ifBlank { properties.optString("name") }
+            }
+            if (primary.isBlank() || primary == "null") continue
+            val region = properties.optString("state").ifBlank { properties.optString("county") }
+            val label = if (layer == "city" && region.isNotBlank() && region != primary) {
+                "$primary, $region"
+            } else primary
+            suggestions.add(label)
+            if (suggestions.size >= 8) break
+        }
+        return suggestions.toList()
+    }
+
+    private fun showCoordinates() {
+        val b = page("GPS-координаты", "Введите широту и долготу пункта назначения") { showRouteMenu() }
+        val lat = field(b, "Широта (Latitude)", "")
+        lat.inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
+        val lon = field(b, "Долгота (Longitude)", "")
+        lon.inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
+        b.addView(secondary("Вставить из буфера обмена") {
+            val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            val value = if (cm.hasPrimaryClip()) cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty() else ""
+            val p = value.split(",", ";", " ").map { it.trim() }.filter { it.isNotBlank() }
+            if (p.size >= 2) { lat.setText(p[0]); lon.setText(p[1]) } else toast("Координаты не найдены в буфере")
+        })
+        b.addView(primary("Построить маршрут") {
+            val x = lat.text.toString().replace(',', '.').toDoubleOrNull()
+            val y = lon.text.toString().replace(',', '.').toDoubleOrNull()
+            if (x == null || y == null || x !in -90.0..90.0 || y !in -180.0..180.0) toast("Проверьте координаты")
+            else calculateTruckRoute(LatLng(x, y), "%.6f, %.6f".format(Locale.US, x, y))
+        })
+        b.addView(secondary("Назад") { showRouteMenu() })
+        showPage(b)
+    }
+
+    private data class GeocodedAddress(val point: LatLng, val label: String)
+
+    private fun requestGeocoderJson(url: String, userAgent: String): String {
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 10000
+            readTimeout = 12000
+            useCaches = false
+            setRequestProperty("User-Agent", userAgent)
+            setRequestProperty("Accept", "application/json")
+        }
+        try {
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (status !in 200..299) throw java.io.IOException("HTTP $status")
+            if (body.isBlank()) throw java.io.IOException("Empty geocoder response")
+            return body
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun findWithPhoton(address: String): GeocodedAddress? {
+        val query = URLEncoder.encode(address, "UTF-8")
+        val url = "https://photon.komoot.io/api/?q=$query&limit=8&lang=pl"
+        val json = JSONObject(requestGeocoderJson(url, "TruckersPolska/1.0 (Android address search)"))
+        val features = json.optJSONArray("features") ?: return null
+        for (index in 0 until features.length()) {
+            val feature = features.optJSONObject(index) ?: continue
+            val coordinates = feature.optJSONObject("geometry")?.optJSONArray("coordinates") ?: continue
+            if (coordinates.length() < 2) continue
+            val lon = coordinates.optDouble(0, Double.NaN)
+            val lat = coordinates.optDouble(1, Double.NaN)
+            if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) continue
+            val properties = feature.optJSONObject("properties") ?: JSONObject()
+            val label = listOf(
+                properties.optString("street"),
+                properties.optString("housenumber"),
+                properties.optString("postcode"),
+                properties.optString("city").ifBlank { properties.optString("name") },
+                properties.optString("country")
+            ).filter { it.isNotBlank() && it != "null" }.joinToString(", ").ifBlank { address }
+            return GeocodedAddress(LatLng(lat, lon), label)
+        }
+        return null
+    }
+
+    private fun findWithNominatim(address: String): GeocodedAddress? {
+        val query = URLEncoder.encode(address, "UTF-8")
+        val url = "https://nominatim.openstreetmap.org/search?q=$query&format=jsonv2&addressdetails=1&limit=5&countrycodes=pl"
+        val json = JSONArray(requestGeocoderJson(url, "TruckersPolska/1.0 (Android address search)"))
+        for (index in 0 until json.length()) {
+            val item = json.optJSONObject(index) ?: continue
+            val lat = item.optString("lat").toDoubleOrNull() ?: continue
+            val lon = item.optString("lon").toDoubleOrNull() ?: continue
+            if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) continue
+            val label = item.optString("display_name").ifBlank { address }
+            return GeocodedAddress(LatLng(lat, lon), label)
+        }
+        return null
+    }
+
+    private fun geocodeAddressAndRoute(address: String) {
+        val cleanAddress = address.trim().replace(Regex("\\s+"), " ")
+        if (cleanAddress.isBlank()) {
+            toast("Введите адрес назначения")
+            return
+        }
+        toast("Ищем адрес…")
+        Thread {
+            var result: GeocodedAddress? = null
+            var networkFailure = false
+            try {
+                result = findWithPhoton(cleanAddress)
+            } catch (_: Exception) {
+                networkFailure = true
+            }
+            if (result == null) {
+                try {
+                    result = findWithNominatim(cleanAddress)
+                } catch (_: Exception) {
+                    networkFailure = true
+                }
+            }
+            val found = result
+            runOnUiThread {
+                if (found != null) {
+                    calculateTruckRoute(found.point, found.label)
+                } else {
+                    val message = if (networkFailure) {
+                        "Сервис поиска временно недоступен. Проверьте подключение к интернету и попробуйте ещё раз. Ваш адрес не потерян: вернитесь к форме и повторите поиск."
+                    } else {
+                        "По этому адресу нет точного совпадения. Проверьте город, улицу, номер дома и индекс. Выберите город и улицу из подсказок."
+                    }
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle(if (networkFailure) "Поиск временно недоступен" else "Адрес не найден")
+                        .setMessage(message)
+                        .setPositiveButton("Понятно", null)
+                        .show()
+                }
+            }
+        }.start()
+    }
+
+    private fun profileNumber(key: String, fallback: Double): Double {
+        val raw = getPreferences(0).getString(key, null) ?: return fallback
+        return Regex("-?\\d+(?:[.,]\\d+)?").find(raw)?.value?.replace(',', '.')?.toDoubleOrNull() ?: fallback
+    }
+
+    private fun calculateTruckRoute(destination: LatLng, label: String) {
+        val origin = lastKnownLocation ?: latestNavigationFix
+        if (origin == null) {
+            toast("Адрес найден, но GPS ещё не определён. Включите геолокацию и подождите фикса.")
+            ensureLocationPermission()
+            return
+        }
+        val prefs = getPreferences(0)
+        val mass = profileNumber("truck_mass", 40.0)
+        val heightText = prefs.getString("truck_height", "4,0 м") ?: "4,0 м"
+        val widthText = prefs.getString("truck_width", "2,55 м") ?: "2,55 м"
+        val height = if (heightText.contains("До 3")) 3.0 else if (heightText.contains("3,0–3,5")) 3.5 else if (heightText.contains("3,5–4,0")) 4.0 else 4.0
+        val width = if (widthText.contains("До 2,3")) 2.3 else if (widthText.contains("2,3–2,5")) 2.5 else if (widthText.contains("2,5–2,55")) 2.55 else 2.55
+        val adr = (prefs.getString("truck_adr", "Нет ADR") ?: "Нет ADR").contains("Есть")
+        val request = JSONObject().put("locations", JSONArray()
+            .put(JSONObject().put("lat", origin.latitude).put("lon", origin.longitude))
+            .put(JSONObject().put("lat", destination.latitude).put("lon", destination.longitude)))
+            .put("costing", "truck")
+            .put("costing_options", JSONObject().put("truck", JSONObject()
+                .put("height", height).put("width", width)
+                .put("length", profileNumber("truck_total_length", 16.5))
+                .put("weight", mass).put("axle_load", profileNumber("truck_axle_load", 9.0))
+                .put("axle_count", profileNumber("truck_axle_count", 5.0).toInt())
+                .put("hazmat", adr).put("use_truck_route", 0.8)))
+            .put("units", "kilometers").put("directions_type", "maneuvers")
+            .put("shape_format", "polyline6").put("alternates", 2)
+        toast("Рассчитываем грузовой маршрут…")
+        Thread {
+            var c: HttpURLConnection? = null
+            try {
+                c = (URL("https://valhalla1.openstreetmap.de/route").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"; connectTimeout = 15000; readTimeout = 30000; doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    setRequestProperty("User-Agent", "TruckersPolska/1.0 (Android)")
+                }
+                c.outputStream.use { it.write(request.toString().toByteArray(Charsets.UTF_8)) }
+                val status = c.responseCode
+                val stream = if (status in 200..299) c.inputStream else c.errorStream
+                val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                if (status !in 200..299) throw IllegalStateException("Маршрутизатор вернул HTTP $status")
+                val response = JSONObject(body)
+                fun readOption(trip: JSONObject, routeName: String): RouteOption {
+                    val leg = trip.getJSONArray("legs").getJSONObject(0)
+                    val points = decodePolyline6(leg.getString("shape"))
+                    val summary = trip.optJSONObject("summary") ?: leg.optJSONObject("summary") ?: JSONObject()
+                    val steps = leg.optJSONArray("maneuvers") ?: JSONArray()
+                    val instructions = (0 until minOf(steps.length(), 4))
+                        .map { steps.getJSONObject(it).optString("instruction") }
+                        .filter { it.isNotBlank() }
+                    return RouteOption(points, summary.optDouble("length", 0.0),
+                        summary.optDouble("time", 0.0), instructions, routeName)
+                }
+                val options = mutableListOf<RouteOption>()
+                options.add(readOption(response.getJSONObject("trip"), "Основной маршрут"))
+                val alternates = response.optJSONArray("alternates") ?: JSONArray()
+                for (i in 0 until alternates.length()) {
+                    val item = alternates.getJSONObject(i)
+                    val trip = item.optJSONObject("trip") ?: item
+                    try { options.add(readOption(trip, "Альтернативный маршрут " + (i + 1))) }
+                    catch (_: Exception) { /* Ignore malformed alternatives, keep valid routes. */ }
+                }
+                runOnUiThread {
+                    routeOptions = options
+                    selectedRouteIndex = 0
+                    activeRouteDestination = label
+                    applySelectedRoute()
+                    showRoutePreview(adr)
+                }
+            } catch (e: Exception) { runOnUiThread { toast(e.message ?: "Не удалось построить маршрут") } }
+            finally { c?.disconnect() }
+        }.start()
+    }
+
+    private fun decodePolyline6(encoded: String): List<LatLng> {
+        val points = mutableListOf<LatLng>()
+        var i = 0; var lat = 0; var lon = 0
+        while (i < encoded.length) {
+            var shift = 0; var result = 0; var b: Int
+            do { if (i >= encoded.length) throw IllegalArgumentException("Повреждён маршрут")
+                b = encoded[i++].code - 63; result = result or ((b and 31) shl shift); shift += 5
+            } while (b >= 32)
+            lat += if ((result and 1) != 0) (result shr 1).inv() else result shr 1
+            shift = 0; result = 0
+            do { if (i >= encoded.length) throw IllegalArgumentException("Повреждён маршрут")
+                b = encoded[i++].code - 63; result = result or ((b and 31) shl shift); shift += 5
+            } while (b >= 32)
+            lon += if ((result and 1) != 0) (result shr 1).inv() else result shr 1
+            points.add(LatLng(lat / 1e6, lon / 1e6))
+        }
+        return points
+    }
+
+    private fun applySelectedRoute() {
+        val option = routeOptions.getOrNull(selectedRouteIndex) ?: return
+        activeRoutePoints = option.points
+        activeRouteDistanceKm = option.distanceKm
+        activeRouteDurationSeconds = option.durationSeconds
+    }
+
+    private fun showRoutePreview(adr: Boolean) {
+        val b = page("Выбор маршрута", activeRouteDestination) { showRouteMenu() }
+        b.addView(note("Выберите подходящий грузовой маршрут. Навигация начнётся только после нажатия «В путь» под выбранным вариантом."))
+        routeOptions.forEachIndexed { index, option ->
+            val h = (option.durationSeconds / 3600).toInt()
+            val m = ((option.durationSeconds % 3600) / 60).toInt()
+            val selected = index == selectedRouteIndex
+            val card = col().apply {
+                background = cardBg(if (selected) panel2 else panel, 18)
+                setPadding(dp(15), dp(14), dp(15), dp(14))
+            }
+            card.addView(txt(option.label + if (selected) "  •  ВЫБРАН" else "", 13f, white, true))
+            card.addView(txt("%.1f км".format(Locale.US, option.distanceKm), 25f, white, true))
+            card.addView(txt(if (h > 0) "В пути: $h ч $m мин" else "В пути: $m мин", 13f, muted))
+            card.addView(txt("Грузовой профиль: %.1f т · %.1f м · %.2f м".format(
+                profileNumber("truck_mass", 40.0), profileNumber("truck_height", 4.0),
+                profileNumber("truck_width", 2.55)), 10f, muted))
+            if (adr) card.addView(txt("ADR учтён в запросе маршрута", 10f, muted))
+            option.instructions.forEachIndexed { n, step -> card.addView(txt("${n + 1}. $step", 11f, muted)) }
+            if (selected) {
+                card.addView(primary("В путь") {
+                    selectedRouteIndex = index
+                    applySelectedRoute()
+                    showRouteOnMap()
+                })
+            } else {
+                card.addView(secondary("Выбрать этот маршрут") {
+                    selectedRouteIndex = index
+                    applySelectedRoute()
+                    showRoutePreview(adr)
+                })
+            }
+            b.addView(card, match().apply { bottomMargin = dp(10) })
+        }
+        b.addView(note("Маршруты рассчитаны по данным OpenStreetMap. Проверяйте дорожные знаки, ограничения по высоте, массе и допуску грузовиков."))
+        b.addView(secondary("Изменить пункт назначения") { showRouteMenu() })
+        showPage(b)
+    }
+    private fun showRouteOnMap() {
+        showHome()
+        mapView.getMapAsync { map ->
+            activeRoutePolyline?.let { try { map.removePolyline(it) } catch (_: Exception) {} }
+            if (activeRoutePoints.size < 2) return@getMapAsync
+            activeRoutePolyline = map.addPolyline(PolylineOptions().addAll(activeRoutePoints)
+                .color(Color.rgb(235, 236, 238)).width(dp(5).toFloat()))
+            try {
+                val bounds = org.maplibre.android.geometry.LatLngBounds.Builder().apply {
+                    activeRoutePoints.forEach { include(it) }
+                }.build()
+                map.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, dp(56)))
+            } catch (_: Exception) { map.animateCamera(CameraUpdateFactory.newLatLngZoom(activeRoutePoints.last(), 12.0)) }
+        }
+    }
+
+    private fun showMapPicker() {
+        currentBackAction = { showRouteMenu() }
+        root.removeAllViews()
+        (mapView.parent as? ViewGroup)?.removeView(mapView)
+        val frame = FrameLayout(this)
+        frame.addView(mapView, FrameLayout.LayoutParams(-1, -1))
+        root.addView(frame, FrameLayout.LayoutParams(-1, -1))
+        mapView.isClickable = true
+        mapView.isFocusable = true
+        mapView.getMapAsync { map ->
+            truckMap = map
+            map.uiSettings.isScrollGesturesEnabled = true
+            map.uiSettings.isZoomGesturesEnabled = true
+            // Keep the map north-up while allowing normal pinch zoom and panning.
+            map.uiSettings.isRotateGesturesEnabled = false
+            map.uiSettings.isTiltGesturesEnabled = true
+            map.uiSettings.isDoubleTapGesturesEnabled = true
+            map.uiSettings.isQuickZoomGesturesEnabled = true
+            // The style is loaded once in onCreate. Re-setting it on every screen
+            // switch interrupts gestures and can make panning appear unresponsive.
+            map.cameraPosition = CameraPosition.Builder().target(selectedPoint).zoom(13.0).build()
+            map.addOnMapClickListener { point ->
+                selectedPoint = point
+                mapPickerCoordinates?.text = "%.5f, %.5f".format(point.latitude, point.longitude)
+                true
+            }
+            map.addOnCameraMoveListener {
+                val center = map.cameraPosition.target
+                if (center != null) {
+                    selectedPoint = center
+                    mapPickerCoordinates?.text = "%.5f, %.5f".format(center.latitude, center.longitude)
+                }
+            }
+        }
+        val top = row().apply { background = cardBg(panel, 16); setPadding(dp(12), dp(10), dp(12), dp(10)) }
+        top.addView(textButton("‹").apply { setOnClickListener { showRouteMenu() } })
+        top.addView(txt("Выбрать на карте", 17f, white, true), weight())
+        root.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { setMargins(dp(12), dp(12), dp(12), 0) })
+        val bottom = col().apply { background = cardBg(panel, 18); setPadding(dp(14), dp(12), dp(14), dp(12)) }
+        bottom.addView(txt("Коснитесь карты, чтобы выбрать точку", 13f, muted))
+        mapPickerCoordinates = txt("%.5f, %.5f".format(selectedPoint.latitude, selectedPoint.longitude), 14f, white, true)
+        bottom.addView(mapPickerCoordinates)
+        bottom.addView(primary("Построить маршрут сюда") {
+            calculateTruckRoute(selectedPoint, "%.6f, %.6f".format(Locale.US, selectedPoint.latitude, selectedPoint.longitude))
+        })
+        root.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(12), 0, dp(12), dp(12)) })
+    }
+
+    private fun showDirectory(fromMainMenu: Boolean = false) {
+        directoryOpenedFromMainMenu = fromMainMenu
+        val b = page("База предприятий", "Адреса, фотографии и отзывы сообщества водителей") {
+            if (directoryOpenedFromMainMenu) showMainMenu() else showRouteMenu()
+        }
+        val search = EditText(this).apply {
+            hint = "Название фирмы или адрес"; setTextColor(white); setHintTextColor(muted)
+            textSize = 15f; setSingleLine(true); setPadding(dp(13), dp(11), dp(13), dp(11)); background = cardBg(panel2, 13)
+        }
+        b.addView(search, match())
+        val results = col()
+        b.addView(results)
+        fun refresh(q: String) {
+            results.removeAllViews()
+            companies.filter { it.name.contains(q, true) || it.address.contains(q, true) }.forEach { c ->
+                val item = col().apply { background = cardBg(panel, 15); setPadding(dp(13), dp(12), dp(13), dp(12)) }
+                val top = row()
+                top.addView(txt("▣", 26f, accent, true))
+                val details = col().apply { setPadding(dp(12), 0, dp(4), 0) }
+                details.addView(txt(c.name, 16f, white, true))
+                details.addView(txt(c.address, 12f, muted))
+                top.addView(details, weight())
+                val avg = if (c.reviews.isEmpty()) "—" else "★ %.1f".format(c.reviews.map { it.rating }.average())
+                top.addView(txt(avg, 13f, accent, true))
+                item.addView(top)
+                item.addView(txt(c.note.ifBlank { "Пока нет полезных заметок" }, 12f, muted).apply { setPadding(0, dp(8), 0, 0) })
+                item.addView(txt(c.reviews.size.toString() + " отзывов водителей", 11f, accent).apply { setPadding(0, dp(5), 0, 0) })
+                item.setOnClickListener { showCompany(c) }
+                results.addView(item, match().apply { bottomMargin = dp(9) })
+            }
+            if (results.childCount == 0) results.addView(note("Ничего не найдено. Вы можете добавить предприятие."))
+        }
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, st: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, before: Int, count: Int) { refresh(s?.toString() ?: "") }
+            override fun afterTextChanged(e: Editable?) {}
+        })
+        refresh("")
+        b.addView(primary("＋ Добавить предприятие") { showAddCompany("") })
+        b.addView(secondary(if (directoryOpenedFromMainMenu) "Назад в меню" else "Назад к маршруту") {
+            if (directoryOpenedFromMainMenu) showMainMenu() else showRouteMenu()
+        })
+        showPage(b)
+    }
+
+    private fun showCompany(c: Company) {
+        val b = page(c.name, c.address) { showDirectory(fromMainMenu = directoryOpenedFromMainMenu) }
+        b.addView(info("Информация от водителей", c.note.ifBlank { "Пока нет заметок." }))
+        val score = if (c.reviews.isEmpty()) "Пока нет оценок" else
+            "★ %.1f · %d отзывов".format(c.reviews.map { it.rating }.average(), c.reviews.size)
+        b.addView(txt(score, 16f, accent, true))
+        b.addView(txt("Отзывы водителей", 16f, white, true).apply { setPadding(0, dp(12), 0, dp(8)) })
+        if (c.reviews.isEmpty()) b.addView(note("Будьте первым, кто оставит отзыв."))
+        c.reviews.asReversed().forEach { r ->
+            val item = col().apply { background = cardBg(panel, 13); setPadding(dp(12), dp(10), dp(12), dp(10)) }
+            item.addView(txt(r.author + " · " + r.date, 13f, white, true))
+            item.addView(txt("★".repeat(r.rating) + "☆".repeat(5-r.rating), 14f, accent))
+            item.addView(txt(r.text, 13f, muted))
+            b.addView(item, match().apply { bottomMargin = dp(8) })
+        }
+        b.addView(primary("Написать отзыв") { showReview(c) })
+        b.addView(secondary("Построить маршрут") { selectedPoint = LatLng(c.lat, c.lon); showMapPicker() })
+        b.addView(secondary("Назад к базе") { showDirectory(fromMainMenu = directoryOpenedFromMainMenu) })
+        showPage(b)
+    }
+
+    private fun showAddCompany(prefill: String) {
+        val b = page("Добавить предприятие", "Поделитесь полезным адресом с другими водителями") {
+            showDirectory(fromMainMenu = directoryOpenedFromMainMenu)
+        }
+        val name = field(b, "Название фирмы *", "")
+        val address = field(b, "Подробный адрес *", prefill)
+        val note = field(b, "Полезное сообщение о фирме", "")
+        note.minLines = 3; note.gravity = Gravity.TOP
+        b.addView(note("Например: въезд для грузовиков, регистрация на проходной, парковка, часы работы."))
+        b.addView(primary("Сохранить предприятие") {
+            if (name.text.isBlank() || address.text.isBlank()) toast("Заполните название и адрес")
+            else if (companies.any { it.name.equals(name.text.toString().trim(), true) && it.address.equals(address.text.toString().trim(), true) })
+                toast("Такое предприятие уже есть в локальной базе")
+            else {
+                val c = Company(name.text.toString().trim(), address.text.toString().trim(), note.text.toString().trim(),
+                    selectedPoint.latitude, selectedPoint.longitude)
+                companies.add(c); saveData(); showCompany(c)
+            }
+        })
+        b.addView(secondary("Отмена") { showDirectory(fromMainMenu = directoryOpenedFromMainMenu) })
+        showPage(b)
+    }
+
+    private fun showReview(c: Company) {
+        val b = page("Добавить отзыв", c.name) { showCompany(c) }
+        var rating = 5
+        val stars = txt("★★★★★  5 / 5", 24f, accent, true)
+        stars.setOnClickListener { rating = if (rating <= 1) 5 else rating - 1; stars.text = "★".repeat(rating) + "☆".repeat(5-rating) + "  " + rating + " / 5" }
+        b.addView(txt("Оценка — нажимайте на звёзды, чтобы изменить", 12f, muted))
+        b.addView(stars)
+        val comment = field(b, "Ваш комментарий", "")
+        comment.minLines = 4; comment.gravity = Gravity.TOP
+        b.addView(primary("Опубликовать отзыв") {
+            if (comment.text.isBlank()) toast("Напишите комментарий")
+            else {
+                c.reviews.add(Review(driverLogin.ifBlank { "Водитель" }, "только что", rating, comment.text.toString().trim()))
+                saveData(); showCompany(c)
+            }
+        })
+        b.addView(secondary("Отмена") { showCompany(c) })
+        showPage(b)
+    }
+
+    private fun showProfile(first: Boolean) {
+        val b = page("Профиль водителя", "Профиль будет отображаться рядом с вашими отзывами") { showHome() }
+        val name = field(b, "Имя или псевдоним", driverName)
+        val login = field(b, "Логин", driverLogin)
+        b.addView(note("Сейчас профиль хранится локально на этом телефоне. Для входа с разных устройств и общей базы подключим серверную авторизацию."))
+        b.addView(primary("Сохранить профиль") {
+            if (login.text.isBlank()) toast("Укажите логин")
+            else {
+                driverName = name.text.toString().trim()
+                driverLogin = login.text.toString().trim().removePrefix("@")
+                getPreferences(0).edit().putString("driver_name", driverName).putString("driver_login", driverLogin).apply()
+                toast("Профиль сохранён"); showHome()
+            }
+        })
+        if (!first) b.addView(secondary("Назад") { showHome() })
+        showPage(b)
+    }
+
+    // Every menu page receives its own parent-navigation action.
+    private fun page(title: String, subtitle: String, showBack: Boolean = true, onBack: () -> Unit): LinearLayout {
+        currentBackAction = onBack
+        val b = col()
+        val head = row().apply { gravity = Gravity.CENTER_VERTICAL }
+        if (showBack) head.addView(textButton("‹").apply { contentDescription = "Назад"; setOnClickListener { onBack() } })
+        head.addView(txt("TRUCKERS POLSKA", 12f, accent, true), weight())
+        b.addView(head)
+        b.addView(txt(title, 25f, white, true).apply { setPadding(0, dp(13), 0, dp(4)) })
+        b.addView(txt(subtitle, 13f, muted).apply { setPadding(0, 0, 0, dp(16)) })
+        return b
+    }
+
+    private fun showPage(content: LinearLayout) {
+        root.removeAllViews()
+        (mapView.parent as? ViewGroup)?.removeView(mapView)
+        val scroll = ScrollView(this).apply { isFillViewport = true; setBackgroundColor(bg); setPadding(dp(14), dp(12), dp(14), dp(24)) }
+        // On tablets keep forms and cards at a comfortable reading width and center
+        // them instead of stretching controls across the entire display.
+        val tablet = resources.configuration.smallestScreenWidthDp >= 600
+        val contentWidth = if (tablet) dp(720).coerceAtMost(resources.displayMetrics.widthPixels - dp(48)) else -1
+        val contentFrame = FrameLayout(this)
+        contentFrame.addView(content, FrameLayout.LayoutParams(contentWidth, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        scroll.addView(contentFrame, ViewGroup.LayoutParams(-1, -2))
+        root.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+    }
+
+    private fun option(parent: LinearLayout, icon: String, title: String, sub: String, click: () -> Unit) {
+        val item = row().apply { background = cardBg(panel, 15); gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), dp(15), dp(12), dp(15)) }
+        item.addView(txt(icon, 27f, accent, true))
+        val text = col().apply { setPadding(dp(13), 0, dp(8), 0) }
+        text.addView(txt(title, 16f, white, true))
+        text.addView(txt(sub, 12f, muted))
+        item.addView(text, weight())
+        item.addView(txt("›", 25f, muted))
+        item.setOnClickListener { click() }
+        parent.addView(item, match().apply { bottomMargin = dp(10) })
+    }
+
+    private fun field(parent: LinearLayout, title: String, value: String): EditText {
+        parent.addView(txt(title, 12f, muted, true).apply { setPadding(dp(2), dp(8), 0, dp(5)) })
+        val e = EditText(this).apply {
+            setText(value); setTextColor(white); setHintTextColor(muted); textSize = 15f
+            setPadding(dp(13), dp(10), dp(13), dp(10)); background = cardBg(panel2, 12)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        }
+        parent.addView(e, match())
+        return e
+    }
+
+    private fun info(title: String, value: String) = col().apply {
+        background = cardBg(panel, 14); setPadding(dp(13), dp(11), dp(13), dp(11))
+        addView(txt(title, 12f, accent, true)); addView(txt(value, 14f, white))
+    }
+    private fun note(value: String) = txt(value, 11f, muted).apply { setPadding(dp(2), dp(8), dp(2), dp(8)) }
+    private fun primary(value: String, click: () -> Unit) = Button(this).apply {
+        text = value; isAllCaps = false; textSize = 14f; setTextColor(Color.rgb(28, 25, 16))
+        background = cardBg(accent, 13); setOnClickListener { click() }
+        layoutParams = match().apply { topMargin = dp(12); bottomMargin = dp(5) }
+    }
+    private fun secondary(value: String, click: () -> Unit) = Button(this).apply {
+        text = value; isAllCaps = false; textSize = 13f; setTextColor(white)
+        background = cardBg(panel2, 13); setOnClickListener { click() }
+        layoutParams = match().apply { topMargin = dp(7); bottomMargin = dp(4) }
+    }
+    private fun textButton(value: String) = TextView(this).apply {
+        text = value; textSize = 25f; setTextColor(accent); gravity = Gravity.CENTER
+        setPadding(dp(8), dp(2), dp(12), dp(2))
+    }
+    private fun navItem(icon: String, name: String, click: () -> Unit) = col().apply {
+        gravity = Gravity.CENTER; setPadding(dp(3), dp(12), dp(3), dp(4))
+        addView(txt(icon, 21f, accent, true)); addView(txt(name, 10f, muted))
+        setOnClickListener { click() }
+    }
+    private fun col() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    private fun row() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+    private fun txt(value: String, size: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
+        text = value; textSize = size; setTextColor(color)
+        if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        gravity = Gravity.CENTER_VERTICAL
+    }
+    private fun cardBg(color: Int, radius: Int) = GradientDrawable().apply {
+        setColor(color); cornerRadius = dp(radius).toFloat(); setStroke(dp(1), stroke)
+    }
+    private fun weight() = LinearLayout.LayoutParams(0, -2, 1f)
+    private fun match() = LinearLayout.LayoutParams(-1, -2)
+    private fun toast(value: String) = Toast.makeText(this, value, Toast.LENGTH_SHORT).show()
+
+    @Deprecated("Deprecated in Android")
+    override fun onBackPressed() {
+        if (!getPreferences(0).getBoolean("truck_profile_configured", false)) {
+            showTruckProfile(firstSetup = true)
+            return
+        }
+        val back = currentBackAction
+        if (back != null) {
+            back.invoke()
+        } else {
+            super.onBackPressed()
+        }
+    }
+
+    private fun showHome() {
+        currentBackAction = null
+        root.removeAllViews()
+        (mapView.parent as? ViewGroup)?.removeView(mapView)
+        homeContent.addView(mapView, 0, FrameLayout.LayoutParams(-1, -1))
+        root.addView(homeContent, FrameLayout.LayoutParams(-1, -1))
+    }
+
+    private fun ensureLocationPermission() {
+        val fineGranted = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarseGranted = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (fineGranted || coarseGranted) {
+            startLocationUpdates()
+        } else {
+            locationInfo?.text = "GPS  •  НУЖНО РАЗРЕШЕНИЕ"
+            requestPermissions(
+                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+                locationPermissionRequest
+            )
+        }
+    }
+
+    private fun startLocationUpdates() {
+        if (locationUpdatesStarted || !::locationManager.isInitialized) return
+        val fineGranted = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarseGranted = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!fineGranted && !coarseGranted) return
+
+        var started = false
+        try {
+            // Prefer satellite GPS. Network location is only a fallback until the
+            // first real GPS fix arrives; PASSIVE updates are deliberately excluded.
+            val gpsEnabled = fineGranted && locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)
+            val providers = if (gpsEnabled) {
+                listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+                    .filter { it in locationManager.getProviders(true) }
+            } else {
+                listOf(LocationManager.NETWORK_PROVIDER)
+                    .filter { it in locationManager.getProviders(true) }
+            }
+
+            if (providers.isEmpty()) {
+                locationInfo?.text = "GPS  •  ВКЛЮЧИ ГЕОЛОКАЦИЮ"
+                return
+            }
+
+            val knownFixes = providers.mapNotNull { provider ->
+                try { locationManager.getLastKnownLocation(provider) } catch (_: SecurityException) { null }
+            }.filter { it.time > System.currentTimeMillis() - 20_000L }
+            val lastFix = knownFixes.firstOrNull { it.provider == LocationManager.GPS_PROVIDER }
+                ?: knownFixes.maxByOrNull { it.time }
+            lastFix?.let { showMyLocation(it) }
+
+            providers.forEach { provider ->
+                try {
+                    locationManager.requestLocationUpdates(provider, 1000L, 0f, gpsListener, mainLooper)
+                    started = true
+                } catch (_: SecurityException) {
+                    // Continue with the remaining permitted fallback provider.
+                } catch (_: IllegalArgumentException) {
+                    // Provider is unavailable on this device.
+                }
+            }
+
+            locationUpdatesStarted = started
+            locationInfo?.text = when {
+                started && fineGranted -> "GPS  •  ПОИСК СПУТНИКА"
+                started -> "GPS  •  ПРИБЛИЗИТЕЛЬНО"
+                else -> "GPS  •  НЕТ ДОСТУПНОГО СИГНАЛА"
+            }
+        } catch (_: SecurityException) {
+            locationInfo?.text = "GPS  •  НЕТ ДОСТУПА"
+        }
+    }
+
+    private fun stopLocationUpdates() {
+        if (!locationUpdatesStarted) return
+        try {
+            locationManager.removeUpdates(gpsListener)
+        } catch (_: SecurityException) {
+        }
+        locationUpdatesStarted = false
+    }
+
+    private fun showMyLocation(rawLocation: Location) {
+        val map = truckMap ?: return
+
+        // A network fix may initialize the map, but it must never overwrite a
+        // satellite fix. Ignore passive and stale samples entirely.
+        val nowWallClock = System.currentTimeMillis()
+        if (rawLocation.time <= 0L || nowWallClock - rawLocation.time > 20_000L) return
+        val isSatelliteFix = rawLocation.provider == LocationManager.GPS_PROVIDER
+        if (!isSatelliteFix && rawLocation.provider != LocationManager.NETWORK_PROVIDER) return
+        if (!isSatelliteFix && smoothedLocation?.provider == LocationManager.GPS_PROVIDER) return
+
+        val accuracy = if (rawLocation.hasAccuracy()) rawLocation.accuracy else 100f
+        if (isSatelliteFix && accuracy > 65f) return
+
+        // Reject physically implausible jumps using elapsed fix time and both
+        // samples' reported accuracy, rather than a fixed distance threshold.
+        val previous = smoothedLocation?.takeIf {
+            !(isSatelliteFix && it.provider != LocationManager.GPS_PROVIDER)
+        }
+        if (previous != null) {
+            val elapsedMs = rawLocation.time - previous.time
+            if (elapsedMs <= 0L) return
+            val distance = previous.distanceTo(rawLocation)
+            val elapsedSeconds = elapsedMs / 1000f
+            val previousAccuracy = if (previous.hasAccuracy()) previous.accuracy else 35f
+            val allowedMeters = (elapsedSeconds * 55f + accuracy + previousAccuracy + 25f)
+                .coerceAtLeast(90f)
+            if (distance > allowedMeters) return
+        }
+
+        // Keep the position filter responsive while reducing low-quality GPS jitter.
+        val filtered = Location(rawLocation)
+        if (previous != null) {
+            val alpha = when {
+                accuracy <= 8f -> 0.86f
+                accuracy <= 20f -> 0.76f
+                accuracy <= 35f -> 0.66f
+                else -> 0.52f
+            }
+            filtered.latitude = previous.latitude + (rawLocation.latitude - previous.latitude) * alpha
+            filtered.longitude = previous.longitude + (rawLocation.longitude - previous.longitude) * alpha
+        }
+
+        var targetHeading = lastHeading
+        val bearingQualityGood = !filtered.hasBearingAccuracy() ||
+            filtered.bearingAccuracyDegrees <= 30f
+        if (filtered.hasBearing() && filtered.hasSpeed() &&
+            filtered.speed >= 2.5f && accuracy <= 35f && bearingQualityGood) {
+            targetHeading = filtered.bearing
+        } else if (previous != null && previous.distanceTo(filtered) >= 5f) {
+            targetHeading = previous.bearingTo(filtered)
+        }
+        targetHeading = (targetHeading + 360f) % 360f
+
+        smoothedLocation = filtered
+        latestNavigationFix = Location(filtered)
+        lastKnownLocation = filtered
+        lastGpsReceivedElapsedMs = SystemClock.elapsedRealtime()
+        locationArrowView?.visibility = View.VISIBLE
+        locationArrowView?.rotation = 0f
+
+        val target = LatLng(filtered.latitude, filtered.longitude)
+        gpsMarker?.let { map.removeMarker(it) }
+        gpsMarker = null
+        updateLocationArrowPosition(map, filtered)
+        if (lastCameraUpdateMs == 0L || map.cameraPosition.target == null) {
+            navigationDisplayLatitude = target.latitude
+            navigationDisplayLongitude = target.longitude
+            navigationDisplayBearing = targetHeading
+            map.moveCamera(
+                org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(
+                    CameraPosition.Builder()
+                        .target(target)
+                        .zoom(17.0)
+                        .bearing(targetHeading.toDouble())
+                        .tilt(45.0)
+                        .build()
+                )
+            )
+            lastNavigationFrameMs = SystemClock.elapsedRealtime()
+        }
+
+        lastHeading = targetHeading
+        lastCameraUpdateMs = SystemClock.elapsedRealtime()
+        startNavigationFrameLoop()
+
+        val accuracyLabel = if (filtered.hasAccuracy()) "±${filtered.accuracy.toInt()} м" else "GPS"
+        val coordinates = String.format(Locale.US, "%.5f, %.5f", filtered.latitude, filtered.longitude)
+        locationInfo?.text = "GPS  •  $accuracyLabel\\n$coordinates"
+        locationInfo?.contentDescription =
+            "Ваше местоположение: $coordinates. Точность: $accuracyLabel"
+    }
+
+    private fun updateLocationArrowPosition(map: org.maplibre.android.maps.MapLibreMap, fix: Location) {
+        val arrow = locationArrowView ?: return
+        if (arrow.parent !== homeContent) return
+        val point = map.projection.toScreenLocation(LatLng(fix.latitude, fix.longitude))
+        val width = mapView.width
+        val height = mapView.height
+        val half = dp(32)
+        val visible = point.x >= -half && point.x <= width + half &&
+            point.y >= -half && point.y <= height + half
+        arrow.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+        if (!visible) return
+        val params = arrow.layoutParams as? FrameLayout.LayoutParams ?: return
+        params.gravity = Gravity.TOP or Gravity.LEFT
+        params.leftMargin = (point.x - half).toInt()
+        params.topMargin = (point.y - half).toInt()
+        arrow.layoutParams = params
+        // The navigation camera remains north-up relative to the vehicle heading;
+        // never rotate the arrow bitmap itself during map zoom/pan gestures.
+        arrow.rotation = 0f
+    }
+
+    private fun startNavigationFrameLoop() {
+        if (markerAnimator?.isStarted == true) return
+
+        markerAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 16L
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.RESTART
+            addUpdateListener {
+                val map = truckMap ?: return@addUpdateListener
+                val fix = latestNavigationFix ?: return@addUpdateListener
+                val now = SystemClock.elapsedRealtime()
+                val dt = ((now - lastNavigationFrameMs).coerceIn(1L, 50L)).toFloat() / 1000f
+                lastNavigationFrameMs = now
+
+                // Predict only a short distance between GPS fixes. This prevents
+                // the camera from stopping for a visible beat between 1 Hz updates.
+                val fixAge = ((now - lastGpsReceivedElapsedMs).coerceAtLeast(0L) / 1000f)
+                    .coerceAtMost(0.9f)
+                val speed = if (fix.hasSpeed()) fix.speed.coerceIn(0f, 45f) else 0f
+                val bearing = if (fix.hasBearing() && speed >= 1.2f) fix.bearing else navigationDisplayBearing
+                val travelMeters = speed * fixAge
+                val bearingRadians = Math.toRadians(bearing.toDouble())
+                val latitudeRadians = Math.toRadians(fix.latitude)
+                val predictedLatitude = fix.latitude +
+                    (travelMeters * kotlin.math.cos(bearingRadians) / 111_111.0)
+                val longitudeScale = (111_111.0 * kotlin.math.cos(latitudeRadians))
+                    .coerceAtLeast(1.0)
+                val predictedLongitude = fix.longitude +
+                    (travelMeters * kotlin.math.sin(bearingRadians) / longitudeScale)
+
+                // Time-based exponential smoothing is independent of GPS callback rate.
+                val positionAlpha = (1.0 - kotlin.math.exp(-dt / 0.22f)).toFloat()
+                navigationDisplayLatitude +=
+                    (predictedLatitude - navigationDisplayLatitude) * positionAlpha
+                navigationDisplayLongitude +=
+                    (predictedLongitude - navigationDisplayLongitude) * positionAlpha
+
+                val headingDelta = ((bearing - navigationDisplayBearing + 540f) % 360f) - 180f
+                val headingAlpha = (1.0 - kotlin.math.exp(-dt / 0.28f)).toFloat()
+                navigationDisplayBearing =
+                    (navigationDisplayBearing + headingDelta * headingAlpha + 360f) % 360f
+
+                if (!navigationFollowEnabled) return@addUpdateListener
+
+                val camera = map.cameraPosition
+                map.moveCamera(
+                    org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(
+                        CameraPosition.Builder()
+                            .target(LatLng(navigationDisplayLatitude, navigationDisplayLongitude))
+                            .zoom(camera.zoom)
+                            .bearing(navigationDisplayBearing.toDouble())
+                            .tilt(45.0)
+                            .build()
+                    )
+                )
+            }
+            start()
+        }
+    }
+
+    private fun createRotatedLocationArrow(bearing: Float): Bitmap {
+        val source = createLocationArrow()
+        val rotated = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+        Canvas(rotated).apply {
+            rotate(bearing, source.width / 2f, source.height / 2f)
+            drawBitmap(source, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+        }
+        return rotated
+    }
+
+    private fun createLocationArrow(): Bitmap {
+        val size = dp(64)
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        // Прозрачный фон без круговой подложки и теней, создававших чёрное пятно.
+        val face = Path().apply {
+            moveTo(size * 0.50f, size * 0.08f)
+            lineTo(size * 0.86f, size * 0.88f)
+            lineTo(size * 0.50f, size * 0.69f)
+            lineTo(size * 0.14f, size * 0.88f)
+            close()
+        }
+        val facePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(0f, size * 0.08f, size.toFloat(), size.toFloat(),
+                intArrayOf(Color.rgb(250, 250, 248), Color.rgb(224, 226, 229), Color.rgb(170, 174, 180)),
+                null, Shader.TileMode.CLAMP)
+        }
+        canvas.drawPath(face, facePaint)
+        val facet = Path().apply {
+            moveTo(size * 0.50f, size * 0.08f)
+            lineTo(size * 0.50f, size * 0.69f)
+            lineTo(size * 0.14f, size * 0.88f)
+            close()
+        }
+        canvas.drawPath(facet, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(70, 255, 255, 255)
+        })
+        canvas.drawPath(face, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeWidth = dp(2).toFloat()
+            strokeJoin = Paint.Join.ROUND
+        })
+        return bitmap
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == locationPermissionRequest) {
+            if (grantResults.any { it == PackageManager.PERMISSION_GRANTED }) {
+                if (mapStyleReady) startLocationUpdates()
+            } else {
+                locationInfo?.text = "GPS  •  РАЗРЕШЕНИЕ ОТКЛОНЕНО"
+                Toast.makeText(this, "Разреши доступ к местоположению, чтобы видеть себя на карте", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun showMainMenu() {
+        val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val tablet = resources.configuration.smallestScreenWidthDp >= 600
+        val menuRoot = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(backgroundColor)
+            setPadding(dp(if (tablet) 30 else 22), dp(28), dp(if (tablet) 30 else 22), dp(18))
+            fitsSystemWindows = true
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val heading = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        heading.addView(TextView(this).apply {
+            text = "TRUCKERS POLSKA"
+            textSize = 11f
+            letterSpacing = 0.16f
+            setTextColor(accentColor)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        })
+        heading.addView(TextView(this).apply {
+            text = "Меню"
+            textSize = 30f
+            setTextColor(white)
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            setPadding(0, dp(5), 0, 0)
+        })
+        header.addView(heading)
+        header.addView(TextView(this).apply {
+            text = "×"
+            textSize = 27f
+            setTextColor(mutedColor)
+            gravity = Gravity.CENTER
+            background = rounded(panel2, 14)
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Закрыть меню"
+            setOnClickListener { dialog.dismiss() }
+        }, LinearLayout.LayoutParams(dp(46), dp(46)))
+        menuRoot.addView(header)
+
+        menuRoot.addView(TextView(this).apply {
+            text = "Навигация и инструменты водителя"
+            textSize = 13f
+            setTextColor(mutedColor)
+            setPadding(0, dp(7), 0, dp(22))
+        })
+
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val createRoute = TextView(this).apply {
+            text = "➤     Создать маршрут                         ›"
+            textSize = 16f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(20), 0, dp(18), 0)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.rgb(77, 81, 88), Color.rgb(105, 109, 116))
+            ).apply { cornerRadius = dp(17).toFloat() }
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Создать маршрут"
+            setOnClickListener { dialog.dismiss(); showRouteMenu() }
+        }
+        content.addView(createRoute, LinearLayout.LayoutParams(-1, dp(66)).apply {
+            bottomMargin = dp(13)
+        })
+
+        val truckProfileTile = menuTile("🚛", "Профиль грузовика", "Масса, габариты, тип груза и ADR") {
+            dialog.dismiss()
+            showTruckProfile()
+        }
+        content.addView(truckProfileTile, LinearLayout.LayoutParams(-1, dp(76)).apply {
+            bottomMargin = dp(13)
+        })
+
+        val items = listOf(
+            Triple("⌕", "База предприятий", "Адреса, въезды и отзывы водителей"),
+            Triple("☆", "Избранное", "Сохранённые места и маршруты"),
+            Triple("⚙", "Настройки", "Параметры приложения и навигации"),
+            Triple("ⓘ", "О приложении", "Информация о Truckers Polska")
+        )
+        items.forEach { item ->
+            val tile = menuTile(item.first, item.second, item.third) {
+                dialog.dismiss()
+                when (item.second) {
+                    "База предприятий" -> showDirectory(fromMainMenu = true)
+                    "Настройки" -> showSettingsDialog()
+                    else -> showComingSoon(item.second)
+                }
+            }
+            content.addView(tile, LinearLayout.LayoutParams(-1, dp(76)).apply {
+                bottomMargin = dp(9)
+            })
+        }
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            addView(content)
+        }
+        menuRoot.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        // Keep a clear, persistent way back to the live map at the bottom of the menu.
+        menuRoot.addView(primary("Вернуться к карте") { dialog.dismiss() },
+            LinearLayout.LayoutParams(-1, dp(54)).apply { topMargin = dp(12) })
+
+        menuRoot.addView(View(this).apply { setBackgroundColor(stroke) },
+            LinearLayout.LayoutParams(-1, dp(1)).apply {
+                topMargin = dp(12)
+                bottomMargin = dp(10)
+            })
+        menuRoot.addView(TextView(this).apply {
+            text = "TRUCKERS POLSKA  •  RAZEM NA TRASIE"
+            textSize = 10f
+            letterSpacing = 0.12f
+            setTextColor(Color.rgb(139, 142, 148))
+            gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(-1, dp(32)))
+        menuRoot.addView(secondary("Выйти из приложения") { dialog.dismiss(); confirmExitApplication() },
+            LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(8) })
+
+        dialog.setContentView(menuRoot)
+        dialog.setCancelable(true)
+        dialog.setCanceledOnTouchOutside(false)
+        dialog.show()
+        dialog.window?.apply {
+            setBackgroundDrawableResource(android.R.color.transparent)
+            setLayout(
+                android.view.WindowManager.LayoutParams.MATCH_PARENT,
+                android.view.WindowManager.LayoutParams.MATCH_PARENT
+            )
+            statusBarColor = backgroundColor
+            navigationBarColor = backgroundColor
+            decorView.systemUiVisibility = 0
+        }
+    }
+
+    private fun confirmExitApplication() {
+        AlertDialog.Builder(this)
+            .setTitle("Выйти из Truckers Polska?")
+            .setMessage("Приложение будет закрыто.")
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Выйти") { _, _ -> finishAffinity() }
+            .show()
+    }
+
+    private fun showSettingsDialog() {
+        AlertDialog.Builder(this)
+            .setTitle("Настройки")
+            .setItems(arrayOf("Звуковые уведомления", "Язык приложения")) { _, which ->
+                showComingSoon(if (which == 0) "Звуковые уведомления" else "Язык приложения")
+            }
+            .setNegativeButton("Назад") { _, _ -> showMainMenu() }
+            .setOnCancelListener { showMainMenu() }
+            .show()
+    }
+
+    private fun menuTile(
+        symbol: String,
+        title: String,
+        subtitle: String,
+        onClick: () -> Unit
+    ): View {
+        val tile = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(15), dp(9), dp(15), dp(9))
+            background = GradientDrawable().apply {
+                setColor(panelColor)
+                cornerRadius = dp(15).toFloat()
+                setStroke(dp(1), stroke)
+            }
+            isClickable = true
+            isFocusable = true
+            contentDescription = "$title. $subtitle"
+            setOnClickListener { onClick() }
+        }
+
+        val iconBadge = TextView(this).apply {
+            text = symbol
+            textSize = 23f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(accentColor)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(55, 58, 64))
+                cornerRadius = dp(12).toFloat()
+            }
+        }
+        tile.addView(iconBadge, LinearLayout.LayoutParams(dp(48), dp(48)))
+
+        val textBlock = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(13), 0, dp(7), 0)
+        }
+        textBlock.addView(TextView(this).apply {
+            text = title
+            textSize = 15f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(white)
+            maxLines = 1
+        })
+        textBlock.addView(TextView(this).apply {
+            text = subtitle
+            textSize = 11f
+            setTextColor(mutedColor)
+            maxLines = 2
+            setPadding(0, dp(3), 0, 0)
+        })
+        tile.addView(textBlock, LinearLayout.LayoutParams(0, -1, 1f))
+        tile.addView(TextView(this).apply {
+            text = "›"
+            textSize = 25f
+            setTextColor(Color.rgb(190, 192, 196))
+            gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(dp(20), dp(46)))
+        return tile
     }
 
     private fun lane(arrow: String, caption: String): View {
@@ -230,9 +1903,11 @@ class MainActivity : Activity() {
         val item = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(dp(3), dp(3), dp(3), dp(3))
+            setPadding(dp(3), dp(6), dp(3), dp(6))
+            minimumHeight = dp(if (resources.configuration.smallestScreenWidthDp >= 600) 48 else 58)
             isClickable = true
             isFocusable = true
+            contentDescription = caption
             setOnClickListener { onClick() }
         }
         item.addView(label(symbol, 23f, accentColor, true))
@@ -258,7 +1933,7 @@ class MainActivity : Activity() {
         GradientDrawable().apply {
             setColor(color)
             cornerRadius = dp(radius).toFloat()
-            setStroke(dp(1), Color.rgb(34, 65, 88))
+            setStroke(dp(1), Color.rgb(75, 78, 84))
         }
 
     private fun weightParams() =
@@ -279,9 +1954,15 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         mapView.onResume()
+        // Re-check after the MapView resumes. The style callback also starts GPS
+        // on a cold launch, while this path reliably restores updates after returning.
+        mapView.post {
+            if (mapStyleReady) ensureLocationPermission()
+        }
     }
 
     override fun onPause() {
+        stopLocationUpdates()
         mapView.onPause()
         super.onPause()
     }
