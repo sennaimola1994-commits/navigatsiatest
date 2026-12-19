@@ -750,15 +750,13 @@ class MainActivity : Activity() {
         }
         val house = field(b, "Номер дома", "")
         b.addView(note("Подсказки появляются по мере ввода. Сначала выберите город, затем улицу. После ввода номера дома приложение найдёт координаты и построит грузовой маршрут."))
-        b.addView(primary("Вперёд") {
+        b.addView(primary("Проложить") {
             val cityValue = city.text.toString().trim()
             val streetValue = street.text.toString().trim()
             if (cityValue.isBlank()) {
-                toast("Введите и выберите город")
+                toast("Введите город")
             } else if (streetValue.isBlank()) {
-                // A city-only destination is deliberately not routed to the city centre.
-                // Show the city footprint and wait for an explicit map tap instead.
-                showCitySelectionMap(cityValue)
+                toast("Укажите улицу или выберите точку на карте кнопкой «Карта»")
             } else {
                 val query = listOf(streetValue, house.text.toString(), postal.text.toString(),
                     cityValue, country.text.toString())
@@ -766,7 +764,11 @@ class MainActivity : Activity() {
                 geocodeAddressAndRoute(query)
             }
         })
-        b.addView(secondary("Назад") { showRouteMenu() })
+        b.addView(secondary("Карта") {
+            val cityValue = city.text.toString().trim()
+            if (cityValue.isBlank()) toast("Сначала введите город")
+            else showCitySelectionMap(cityValue)
+        })
         showPage(b)
     }
 
