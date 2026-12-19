@@ -667,38 +667,111 @@ class MainActivity : Activity() {
         showPage(b)
     }
 
+    private data class GeocodedAddress(val point: LatLng, val label: String)
+
+    private fun requestGeocoderJson(url: String, userAgent: String): String {
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 10000
+            readTimeout = 12000
+            useCaches = false
+            setRequestProperty("User-Agent", userAgent)
+            setRequestProperty("Accept", "application/json")
+        }
+        try {
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (status !in 200..299) throw java.io.IOException("HTTP $status")
+            if (body.isBlank()) throw java.io.IOException("Empty geocoder response")
+            return body
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun findWithPhoton(address: String): GeocodedAddress? {
+        val query = URLEncoder.encode(address, "UTF-8")
+        val url = "https://photon.komoot.io/api/?q=$query&limit=8&lang=pl"
+        val json = JSONObject(requestGeocoderJson(url, "TruckersPolska/1.0 (Android address search)"))
+        val features = json.optJSONArray("features") ?: return null
+        for (index in 0 until features.length()) {
+            val feature = features.optJSONObject(index) ?: continue
+            val coordinates = feature.optJSONObject("geometry")?.optJSONArray("coordinates") ?: continue
+            if (coordinates.length() < 2) continue
+            val lon = coordinates.optDouble(0, Double.NaN)
+            val lat = coordinates.optDouble(1, Double.NaN)
+            if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) continue
+            val properties = feature.optJSONObject("properties") ?: JSONObject()
+            val label = listOf(
+                properties.optString("street"),
+                properties.optString("housenumber"),
+                properties.optString("postcode"),
+                properties.optString("city").ifBlank { properties.optString("name") },
+                properties.optString("country")
+            ).filter { it.isNotBlank() && it != "null" }.joinToString(", ").ifBlank { address }
+            return GeocodedAddress(LatLng(lat, lon), label)
+        }
+        return null
+    }
+
+    private fun findWithNominatim(address: String): GeocodedAddress? {
+        val query = URLEncoder.encode(address, "UTF-8")
+        val url = "https://nominatim.openstreetmap.org/search?q=$query&format=jsonv2&addressdetails=1&limit=5&countrycodes=pl"
+        val json = JSONArray(requestGeocoderJson(url, "TruckersPolska/1.0 (Android address search)"))
+        for (index in 0 until json.length()) {
+            val item = json.optJSONObject(index) ?: continue
+            val lat = item.optString("lat").toDoubleOrNull() ?: continue
+            val lon = item.optString("lon").toDoubleOrNull() ?: continue
+            if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) continue
+            val label = item.optString("display_name").ifBlank { address }
+            return GeocodedAddress(LatLng(lat, lon), label)
+        }
+        return null
+    }
+
     private fun geocodeAddressAndRoute(address: String) {
+        val cleanAddress = address.trim().replace(Regex("\\s+"), " ")
+        if (cleanAddress.isBlank()) {
+            toast("Введите адрес назначения")
+            return
+        }
         toast("Ищем адрес…")
         Thread {
-            var c: HttpURLConnection? = null
+            var result: GeocodedAddress? = null
+            var photonError: Exception? = null
             try {
-                val q = URLEncoder.encode(address, "UTF-8")
-                c = (URL("https://photon.komoot.io/api/?q=$q&limit=1&lang=pl").openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 12000; readTimeout = 15000
-                    setRequestProperty("User-Agent", "TruckersPolska/1.0 (Android)")
-                    setRequestProperty("Accept", "application/json")
-                }
-                val data = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
-                val features = data.optJSONArray("features") ?: JSONArray()
-                if (features.length() == 0) throw IllegalArgumentException("Адрес не найден. Проверьте город, улицу и индекс.")
-                val f = features.getJSONObject(0)
-                val xy = f.getJSONObject("geometry").getJSONArray("coordinates")
-                val point = LatLng(xy.getDouble(1), xy.getDouble(0))
-                val p = f.optJSONObject("properties") ?: JSONObject()
-                val label = listOf(p.optString("street"), p.optString("housenumber"),
-                    p.optString("postcode"), p.optString("city").ifBlank { p.optString("name") },
-                    p.optString("country")).filter { it.isNotBlank() && it != "null" }.joinToString(", ").ifBlank { address }
-                runOnUiThread { calculateTruckRoute(point, label) }
+                result = findWithPhoton(cleanAddress)
             } catch (e: Exception) {
-                runOnUiThread {
+                photonError = e
+            }
+
+            if (result == null) {
+                try {
+                    result = findWithNominatim(cleanAddress)
+                } catch (_: Exception) {
+                    // The user receives a clear message below, never a raw URL or server exception.
+                }
+            }
+
+            val found = result
+            runOnUiThread {
+                if (found != null) {
+                    calculateTruckRoute(found.point, found.label)
+                } else {
                     AlertDialog.Builder(this@MainActivity)
                         .setTitle("Не удалось найти адрес")
-                        .setMessage(e.message ?: "Проверьте интернет-соединение и адрес.")
+                        .setMessage(
+                            if (photonError != null) {
+                                "Не удалось получить результат поиска. Проверьте подключение к интернету и уточните город, улицу или почтовый индекс."
+                            } else {
+                                "Адрес не найден. Проверьте написание улицы, номер дома, город и почтовый индекс."
+                            }
+                        )
                         .setPositiveButton("Понятно", null)
                         .show()
                 }
             }
-            finally { c?.disconnect() }
         }.start()
     }
 
