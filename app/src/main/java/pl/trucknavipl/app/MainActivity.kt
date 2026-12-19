@@ -120,6 +120,8 @@ class MainActivity : Activity() {
     private var locationArrowView: ImageView? = null
     // Geographic GPS marker remains attached to the real coordinate while the user browses the map.
     private var gpsMarker: Marker? = null
+    // A separate map pin marks the exact point most recently tapped by the driver.
+    private var selectedMapMarker: Marker? = null
     private var lastKnownLocation: Location? = null
     private var locationInfo: TextView? = null
     private var locationUpdatesStarted = false
@@ -409,6 +411,10 @@ class MainActivity : Activity() {
                     navigationFollowEnabled = false
                 }
             }
+            map.addOnMapClickListener { point ->
+                showSelectedMapPoint(map, point)
+                true
+            }
             map.addOnCameraMoveListener {
                 // Keep the GPS arrow as a screen-space view and project the real
                 // coordinate into the current map viewport. This avoids bitmap
@@ -422,6 +428,19 @@ class MainActivity : Activity() {
                 .zoom(5.5)
                 .build()
         }
+    }
+
+    private fun showSelectedMapPoint(map: org.maplibre.android.maps.MapLibreMap, point: LatLng) {
+        selectedPoint = point
+        selectedMapMarker?.let { map.removeMarker(it) }
+        val coordinates = String.format(Locale.US, "%.5f, %.5f", point.latitude, point.longitude)
+        selectedMapMarker = map.addMarker(
+            MarkerOptions()
+                .position(point)
+                .title("Выбранная точка")
+                .snippet(coordinates)
+                .icon(IconFactory.getInstance(this).defaultMarker(210f))
+        )
     }
 
     private fun toggleMapTheme() {
@@ -1387,8 +1406,8 @@ class MainActivity : Activity() {
             // switch interrupts gestures and can make panning appear unresponsive.
             map.cameraPosition = CameraPosition.Builder().target(selectedPoint).zoom(13.0).build()
             map.addOnMapClickListener { point ->
-                selectedPoint = point
-                mapPickerCoordinates?.text = "%.5f, %.5f".format(point.latitude, point.longitude)
+                showSelectedMapPoint(map, point)
+                mapPickerCoordinates?.text = String.format(Locale.US, "%.5f, %.5f", point.latitude, point.longitude)
                 true
             }
             map.addOnCameraMoveListener {
