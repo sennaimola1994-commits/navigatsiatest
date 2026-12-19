@@ -397,8 +397,7 @@ class MainActivity : Activity() {
                     Toast.makeText(this@MainActivity, "Координаты скопированы: $coordinates", Toast.LENGTH_SHORT).show()
                 }
             }
-        }
-        // GPS details are available from the configurable bottom metrics, not as a top overlay.        locationInfo?.visibility = View.GONE
+        }        // GPS details are available from the configurable bottom metrics, not as a top overlay.        locationInfo?.visibility = View.GONE
 
         // Floating map recenter control, styled as a cockpit control.
         val recenter = TextView(this).apply {
@@ -797,8 +796,7 @@ class MainActivity : Activity() {
         val postal = field(b, "Почтовый индекс", "")
         val city = autocompleteField(
             b, "Город", "Начните вводить город (например, Poznań)", "city"
-        ) { cityQuery ->
-            cityQuery
+        ) { cityQuery ->            cityQuery
         }
         val street = autocompleteField(
             b, "Улица", "Сначала выберите город", "street"
@@ -820,7 +818,9 @@ class MainActivity : Activity() {
             if (cityValue.isBlank()) {
                 toast("Введите город")
             } else if (streetValue.isBlank()) {
-                toast("Укажите улицу или выберите точку на карте кнопкой «Карта»")
+                // A city-only destination opens the map directly so the driver can
+                // place the exact destination pin without an extra "Карта" step.
+                showCitySelectionMap(cityValue)
             } else {
                 val query = listOf(streetValue, house.text.toString(), postal.text.toString(),
                     cityValue, country.text.toString())
@@ -1197,8 +1197,7 @@ class MainActivity : Activity() {
                             if (instruction.isNotBlank()) {
                                 val lanes = maneuver.optJSONArray("turn_lanes") ?: maneuver.optJSONArray("lanes")
                                 val laneText = if (lanes != null) (0 until lanes.length()).mapNotNull { laneIndex ->
-                                    val lane = lanes.optJSONObject(laneIndex)
-                                    lane?.optString("indications")?.takeIf { it.isNotBlank() }
+                                    val lane = lanes.optJSONObject(laneIndex)                                    lane?.optString("indications")?.takeIf { it.isNotBlank() }
                                         ?: lane?.optString("direction")?.takeIf { it.isNotBlank() }
                                 }.joinToString("   ") else ""
                                 maneuvers.add(RouteManeuver(instruction,
@@ -1597,8 +1596,7 @@ class MainActivity : Activity() {
             lastAnnouncedManeuverIndex = maneuver.beginShapeIndex
             val cleanInstruction = maneuver.instruction.replace(Regex("\\s+"), " ").trim()
             val message = if (cleanInstruction.isBlank()) "Через триста метров поворот."
-                else "Через триста метров " + cleanInstruction
-            turnWarningTts?.speak(message, TextToSpeech.QUEUE_ADD, null, "turn_" + maneuver.beginShapeIndex)
+                else "Через триста метров " + cleanInstruction            turnWarningTts?.speak(message, TextToSpeech.QUEUE_ADD, null, "turn_" + maneuver.beginShapeIndex)
         }
     }
 
@@ -1997,8 +1995,7 @@ class MainActivity : Activity() {
         gravity = Gravity.CENTER_VERTICAL
     }
     private fun cardBg(color: Int, radius: Int) = GradientDrawable().apply {
-        setColor(color); cornerRadius = dp(radius).toFloat(); setStroke(dp(1), stroke)
-    }
+        setColor(color); cornerRadius = dp(radius).toFloat(); setStroke(dp(1), stroke)    }
     private fun weight() = LinearLayout.LayoutParams(0, -2, 1f)
     private fun match() = LinearLayout.LayoutParams(-1, -2)
     private fun toast(value: String) = Toast.makeText(this, value, Toast.LENGTH_SHORT).show()
@@ -2397,8 +2394,7 @@ class MainActivity : Activity() {
         )
         val options = dashboardMetricOptions().toMap()
         selectedDashboardMetrics().forEach { key ->
-            val item = values[key] ?: return@forEach
-            val chip = LinearLayout(this).apply {
+            val item = values[key] ?: return@forEach            val chip = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 setPadding(dp(9), dp(2), dp(9), dp(2))
@@ -2797,8 +2793,7 @@ class MainActivity : Activity() {
     private fun rounded(color: Int, radius: Int): GradientDrawable =
         GradientDrawable().apply {
             setColor(color)
-            cornerRadius = dp(radius).toFloat()
-            setStroke(dp(1), Color.rgb(75, 78, 84))
+            cornerRadius = dp(radius).toFloat()            setStroke(dp(1), Color.rgb(75, 78, 84))
         }
 
     private fun weightParams() =
