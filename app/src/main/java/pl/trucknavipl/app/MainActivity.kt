@@ -761,7 +761,7 @@ class MainActivity : Activity() {
             if (cityValue.isBlank()) {
                 toast("Введите город")
             } else if (streetValue.isBlank()) {
-                toast("Укажите улицу или выберите точку на карте кнопкой «Карта»")
+                showCitySelectionMap(cityValue)
             } else {
                 val query = listOf(streetValue, house.text.toString(), postal.text.toString(),
                     cityValue, country.text.toString())
