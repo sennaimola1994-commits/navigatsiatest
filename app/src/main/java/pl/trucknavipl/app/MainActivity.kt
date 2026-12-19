@@ -746,7 +746,8 @@ class MainActivity : Activity() {
         val encoded = URLEncoder.encode(query.trim(), "UTF-8").replace("+", "%20")
         // Start with the smallest stable Photon request. Apply country/layer filtering
         // locally so optional server-side parameters cannot break autocomplete.
-        val url = "https://photon.komoot.io/api/?q=$encoded&limit=15&lang=pl"
+        // Photon supports only default, de, en and fr for lang. Omit it for Polish place names.
+        val url = "https://photon.komoot.io/api/?q=$encoded&limit=15"
         val jsonText = requestGeocoderJson(url, "TruckersPolska/1.0 (Android autocomplete)")
         val features = JSONObject(jsonText).optJSONArray("features") ?: return emptyList()
         val suggestions = linkedSetOf<String>()
