@@ -90,6 +90,7 @@ class MainActivity : Activity() {
     private var routePreviewHeader: View? = null
     private var navigationGuidancePanel: View? = null
     private var navigationSummaryPanel: View? = null
+    private var homeBottomDock: View? = null
     private var turnInfoPanel: LinearLayout? = null
     private var speedLimitBadge: LinearLayout? = null
     private var dashboardMetricsContainer: LinearLayout? = null
@@ -329,6 +330,7 @@ class MainActivity : Activity() {
         }
         bottomPanel.addView(menuButton, LinearLayout.LayoutParams(dp(34), dp(34)).apply { leftMargin = dp(4) })
         navigationSummaryPanel = bottomPanel
+        homeBottomDock = bottomPanel
         homeContent.addView(bottomPanel, FrameLayout.LayoutParams(
             if (wideLayout) dp(420) else FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -1960,6 +1962,16 @@ class MainActivity : Activity() {
         (mapView.parent as? ViewGroup)?.removeView(mapView)
         homeContent.addView(mapView, 0, FrameLayout.LayoutParams(-1, -1))
         root.addView(homeContent, FrameLayout.LayoutParams(-1, -1))
+        // showHome() also runs after route preview/navigation screens. Reattach the
+        // persistent home dock after those screens detach the navigation summary.
+        homeBottomDock?.let { dock ->
+            (dock.parent as? ViewGroup)?.removeView(dock)
+            homeContent.addView(dock)
+            dock.bringToFront()
+        }
+        mapThemeButton?.bringToFront()
+        turnInfoPanel?.bringToFront()
+        speedLimitBadge?.bringToFront()
     }
 
     private fun ensureLocationPermission() {
