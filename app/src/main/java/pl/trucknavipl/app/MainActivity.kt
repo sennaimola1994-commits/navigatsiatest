@@ -81,6 +81,8 @@ class MainActivity : Activity() {
     private lateinit var homeContent: FrameLayout
     private var mapPickerCoordinates: TextView? = null
     private var selectedPoint = LatLng(52.2297, 21.0122)
+    private var citySelectionMode = false
+    private var citySelectionLabel = ""
     private var activeRoutePolyline: Polyline? = null
     private val routePreviewPolylines = mutableListOf<Polyline>()
     private var routePreviewPanel: View? = null
@@ -412,7 +414,21 @@ class MainActivity : Activity() {
                 }
             }
             map.addOnMapClickListener { point ->
-                showSelectedMapPoint(map, point)
+                if (citySelectionMode) {
+                    citySelectionMode = false
+                    showSelectedMapPoint(map, point)
+                    val destinationLabel = "$citySelectionLabel • выбранная точка"
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Точка назначения")
+                        .setMessage("Построить грузовой маршрут до выбранной точки?")
+                        .setNegativeButton("Выбрать другую") { _, _ -> citySelectionMode = true }
+                        .setPositiveButton("Построить маршрут") { _, _ ->
+                            calculateTruckRoute(point, destinationLabel)
+                        }
+                        .show()
+                } else {
+                    showSelectedMapPoint(map, point)
+                }
                 true
             }
             map.addOnCameraMoveListener {
@@ -439,7 +455,7 @@ class MainActivity : Activity() {
                 .position(point)
                 .title("Выбранная точка")
                 .snippet(coordinates)
-                .icon(IconFactory.getInstance(this).defaultMarker(210f))
+                .icon(IconFactory.getInstance(this).defaultMarker())
         )
     }
 
@@ -644,8 +660,12 @@ class MainActivity : Activity() {
         b.addView(primary("Вперёд") {
             val cityValue = city.text.toString().trim()
             val streetValue = street.text.toString().trim()
-            if (cityValue.isBlank() || streetValue.isBlank()) {
-                toast("Выберите город и улицу из списка")
+            if (cityValue.isBlank()) {
+                toast("Введите и выберите город")
+            } else if (streetValue.isBlank()) {
+                // A city-only destination is deliberately not routed to the city centre.
+                // Show the city footprint and wait for an explicit map tap instead.
+                showCitySelectionMap(cityValue)
             } else {
                 val query = listOf(streetValue, house.text.toString(), postal.text.toString(),
                     cityValue, country.text.toString())
@@ -655,6 +675,54 @@ class MainActivity : Activity() {
         })
         b.addView(secondary("Назад") { showRouteMenu() })
         showPage(b)
+    }
+
+
+    private fun showCitySelectionMap(cityName: String) {
+        citySelectionLabel = cityName
+        Thread {
+            try {
+                val query = URLEncoder.encode("$cityName, Polska", "UTF-8")
+                val url = "https://nominatim.openstreetmap.org/search?q=$query&format=jsonv2&addressdetails=1&limit=8&countrycodes=pl"
+                val results = JSONArray(requestGeocoderJson(url, "TruckersPolska/1.0 (Android city selection)"))
+                var chosen: JSONObject? = null
+                for (i in 0 until results.length()) {
+                    val item = results.optJSONObject(i) ?: continue
+                    val address = item.optJSONObject("address") ?: JSONObject()
+                    val isPlace = item.optString("type") in setOf("city", "town", "village", "municipality", "hamlet") ||
+                        item.optString("addresstype") in setOf("city", "town", "village", "municipality", "hamlet") ||
+                        listOf("city", "town", "village", "municipality").any { address.has(it) }
+                    if (isPlace && item.optJSONArray("boundingbox")?.length() == 4) {
+                        chosen = item
+                        break
+                    }
+                }
+                val result = chosen
+                if (result == null) {
+                    runOnUiThread { toast("Не удалось определить границы города. Уточните название.") }
+                    return@Thread
+                }
+                val box = result.getJSONArray("boundingbox")
+                val south = box.getString(0).toDouble()
+                val north = box.getString(1).toDouble()
+                val west = box.getString(2).toDouble()
+                val east = box.getString(3).toDouble()
+                val bounds = org.maplibre.android.geometry.LatLngBounds.Builder()
+                    .include(LatLng(south, west))
+                    .include(LatLng(north, east))
+                    .build()
+                runOnUiThread {
+                    citySelectionMode = true
+                    mapView.getMapAsync { map ->
+                        map.uiSettings.isRotateGesturesEnabled = false
+                        map.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, dp(44)))
+                    }
+                    toast("Показан весь город. Коснитесь карты, чтобы выбрать точку назначения.")
+                }
+            } catch (_: Exception) {
+                runOnUiThread { toast("Не удалось загрузить город. Проверьте интернет и повторите поиск.") }
+            }
+        }.start()
     }
 
     private fun autocompleteField(
@@ -2301,7 +2369,7 @@ class MainActivity : Activity() {
             private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.rgb(239, 240, 241)
                 style = Paint.Style.STROKE
-                strokeWidth = dp(1.8).toFloat()
+                strokeWidth = dp(2).toFloat()
                 strokeCap = Paint.Cap.ROUND
                 strokeJoin = Paint.Join.ROUND
             }
