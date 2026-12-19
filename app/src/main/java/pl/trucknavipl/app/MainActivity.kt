@@ -742,15 +742,12 @@ class MainActivity : Activity() {
     }
 
     private fun fetchPhotonSuggestions(query: String, layer: String): List<String> {
-        val encoded = URLEncoder.encode(query, "UTF-8")
-        val base = "https://photon.komoot.io/api/?q=$encoded&limit=15&lang=pl&countrycode=PL"
-        // Some public Photon deployments may reject optional filters. Retry with the
-        // minimal, documented query instead of treating every HTTP error as no internet.
-        val jsonText = try {
-            requestGeocoderJson("$base&layer=$layer", "TruckersPolska/1.0 (Android autocomplete)")
-        } catch (_: Exception) {
-            requestGeocoderJson(base, "TruckersPolska/1.0 (Android autocomplete)")
-        }
+        // Encode spaces as %20 (not form-style '+') for strict query-string parsers.
+        val encoded = URLEncoder.encode(query.trim(), "UTF-8").replace("+", "%20")
+        // Start with the smallest stable Photon request. Apply country/layer filtering
+        // locally so optional server-side parameters cannot break autocomplete.
+        val url = "https://photon.komoot.io/api/?q=$encoded&limit=15&lang=pl"
+        val jsonText = requestGeocoderJson(url, "TruckersPolska/1.0 (Android autocomplete)")
         val features = JSONObject(jsonText).optJSONArray("features") ?: return emptyList()
         val suggestions = linkedSetOf<String>()
         for (index in 0 until features.length()) {
@@ -820,7 +817,10 @@ class MainActivity : Activity() {
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-            if (status !in 200..299) throw java.io.IOException("HTTP $status")
+            if (status !in 200..299) {
+                val detail = body.replace(Regex("\\s+"), " ").take(240)
+                throw java.io.IOException("HTTP $status${if (detail.isNotBlank()) ": $detail" else ""}")
+            }
             if (body.isBlank()) throw java.io.IOException("Empty geocoder response")
             return body
         } finally {
