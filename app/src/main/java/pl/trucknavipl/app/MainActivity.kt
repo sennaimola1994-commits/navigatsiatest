@@ -709,9 +709,11 @@ class MainActivity : Activity() {
                 val task = Runnable {
                     val request = queryBuilder(typed).trim()
                     Thread {
+                        var requestFailed = false
                         val suggestions = try {
                             fetchPhotonSuggestions(request, layer)
                         } catch (_: Exception) {
+                            requestFailed = true
                             emptyList()
                         }
                         runOnUiThread {
@@ -719,6 +721,11 @@ class MainActivity : Activity() {
                                 adapter.clear()
                                 adapter.addAll(suggestions)
                                 adapter.notifyDataSetChanged()
+                                input.error = when {
+                                    requestFailed -> "Сервис подсказок недоступен. Проверьте интернет."
+                                    suggestions.isEmpty() -> "Совпадений нет. Попробуйте другое написание."
+                                    else -> null
+                                }
                                 if (suggestions.isNotEmpty()) input.showDropDown()
                             }
                         }
