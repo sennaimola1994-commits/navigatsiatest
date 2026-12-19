@@ -1140,13 +1140,13 @@ class MainActivity : Activity() {
         navigationArrivalSamples = 0
         routePreviewPanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
         routePreviewPanel = null
+        showHome()
         currentBackAction = {
             AlertDialog.Builder(this).setTitle("Завершить навигацию?")
                 .setMessage("Текущий маршрут будет закрыт.")
                 .setNegativeButton("Продолжить", null)
                 .setPositiveButton("Завершить") { _, _ -> finishNavigation() }.show()
         }
-        showHome()
         drawActiveNavigationRoute()
         showNavigationGuidance()
         navigationFollowEnabled = true
