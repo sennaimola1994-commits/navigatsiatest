@@ -1,6 +1,7 @@
 package pl.trucknavipl.app
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -11,7 +12,9 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.EditText
 import android.widget.LinearLayout
+import android.text.InputType
 import android.widget.TextView
 import android.widget.Toast
 
@@ -19,6 +22,8 @@ import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapView
+import org.json.JSONArray
+import org.json.JSONObject
 
 class MainActivity : Activity() {
 
@@ -261,20 +266,18 @@ class MainActivity : Activity() {
         ).apply { setPadding(0, dp(7), 0, dp(10)) })
 
         panel.addView(pointAction("➤", "Начать движение") {
-            getSharedPreferences("truck_navi_route", Context.MODE_PRIVATE)
-                .edit().putString("destination", "${point.latitude},${point.longitude}").apply()
+            val prefs = getSharedPreferences("truck_navi_route", Context.MODE_PRIVATE)
+            prefs.edit()
+                .putString("destination", "${point.latitude},${point.longitude}")
+                .putString("via_points", "")
+                .putString("route_request", "BUILD_TO_DESTINATION")
+                .putLong("route_request_id", System.currentTimeMillis())
+                .apply()
             closePointMenu()
-            Toast.makeText(this, "Точка назначения сохранена. Маршрут можно запустить из раздела «Маршрут».", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Точка назначена конечной. Для построения дороги нужен подключённый грузовой маршрутизатор.", Toast.LENGTH_LONG).show()
         })
-        panel.addView(pointAction("☆", "Сохранить место") {
-            val prefs = getSharedPreferences("truck_navi_places", Context.MODE_PRIVATE)
-            val old = prefs.getString("saved_points", "") ?: ""
-            val entry = "${point.latitude},${point.longitude}"
-            if (old.split("\\n").none { it == entry }) {
-                prefs.edit().putString("saved_points", listOf(old, entry).filter { it.isNotBlank() }.joinToString("\\n")).apply()
-            }
-            closePointMenu()
-            Toast.makeText(this, "Место сохранено", Toast.LENGTH_SHORT).show()
+        panel.addView(pointAction("☆", "Сохранить в избранное") {
+            showSaveFavoriteDialog(point)
         })
         panel.addView(pointAction("▣", "Скопировать координаты") {
             val coordinates = String.format(java.util.Locale.US, "%.6f, %.6f", point.latitude, point.longitude)
@@ -285,11 +288,17 @@ class MainActivity : Activity() {
         })
         panel.addView(pointAction("＋", "Промежуточная точка") {
             val prefs = getSharedPreferences("truck_navi_route", Context.MODE_PRIVATE)
-            val old = prefs.getString("via_points", "") ?: ""
+            val oldPoints = (prefs.getString("via_points", "") ?: "")
+                .split("\\n").filter { it.isNotBlank() }.toMutableList()
             val entry = "${point.latitude},${point.longitude}"
-            prefs.edit().putString("via_points", listOf(old, entry).filter { it.isNotBlank() }.joinToString("\\n")).apply()
+            if (!oldPoints.contains(entry)) oldPoints.add(entry)
+            prefs.edit()
+                .putString("via_points", oldPoints.joinToString("\\n"))
+                .putString("route_request", "RECALCULATE_WITH_VIA")
+                .putLong("route_request_id", System.currentTimeMillis())
+                .apply()
             closePointMenu()
-            Toast.makeText(this, "Промежуточная точка добавлена", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Промежуточная точка добавлена. Для перестроения дороги нужен подключённый грузовой маршрутизатор.", Toast.LENGTH_LONG).show()
         })
 
         val close = TextView(this).apply {
@@ -310,6 +319,72 @@ class MainActivity : Activity() {
         mapPointMenu = panel
         panel.translationX = dp(260).toFloat()
         panel.animate().translationX(0f).setDuration(180).start()
+    }
+
+    private fun showSaveFavoriteDialog(point: LatLng) {
+        val input = EditText(this).apply {
+            hint = "Например: склад, парковка, въезд"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            setSingleLine(true)
+            setTextColor(Color.WHITE)
+            setHintTextColor(mutedColor)
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(8), dp(22), 0)
+            addView(label(
+                String.format(java.util.Locale.US, "%.6f, %.6f", point.latitude, point.longitude),
+                12f, mutedColor
+            ))
+            addView(input, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) })
+        }
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Сохранить в избранное")
+            .setView(content)
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Сохранить", null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val name = input.text.toString().trim()
+                if (name.isBlank()) {
+                    input.error = "Укажите название места"
+                    return@setOnClickListener
+                }
+                val prefs = getSharedPreferences("truck_navi_places", Context.MODE_PRIVATE)
+                val favorites = try {
+                    JSONArray(prefs.getString("favorites", "[]") ?: "[]")
+                } catch (_: Exception) {
+                    JSONArray()
+                }
+                val coordinateKey = "${point.latitude},${point.longitude}"
+                val alreadySaved = (0 until favorites.length()).any { index ->
+                    favorites.optJSONObject(index)?.optString("coordinates") == coordinateKey
+                }
+                if (!alreadySaved) {
+                    favorites.put(JSONObject().apply {
+                        put("name", name)
+                        put("latitude", point.latitude)
+                        put("longitude", point.longitude)
+                        put("coordinates", coordinateKey)
+                        put("created_at", System.currentTimeMillis())
+                    })
+                    prefs.edit().putString("favorites", favorites.toString()).apply()
+                }
+                dialog.dismiss()
+                closePointMenu()
+                Toast.makeText(
+                    this,
+                    if (alreadySaved) "Это место уже есть в избранном" else "Место сохранено в избранное",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+        dialog.show()
     }
 
     private fun pointAction(symbol: String, title: String, onClick: () -> Unit): View {
