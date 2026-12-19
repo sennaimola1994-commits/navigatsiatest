@@ -90,6 +90,8 @@ class MainActivity : Activity() {
     private var routePreviewHeader: View? = null
     private var navigationGuidancePanel: View? = null
     private var navigationSummaryPanel: View? = null
+    private var turnInfoPanel: LinearLayout? = null
+    private var speedLimitBadge: LinearLayout? = null
     private var dashboardMetricsContainer: LinearLayout? = null
     private var navigationActive = false
     private var navigationArrivalSamples = 0
@@ -107,7 +109,7 @@ class MainActivity : Activity() {
     private var lastAnnouncedManeuverIndex = -1
     private var turnWarningTts: TextToSpeech? = null
     private var turnWarningTtsReady = false
-    private data class RouteManeuver(val instruction: String, val beginShapeIndex: Int)
+    private data class RouteManeuver(val instruction: String, val beginShapeIndex: Int, val laneGuidance: String = "")
     private data class RouteOption(
         val points: List<LatLng>, val distanceKm: Double, val durationSeconds: Double,
         val instructions: List<String>, val label: String,
@@ -215,6 +217,37 @@ class MainActivity : Activity() {
             locationArrowView,
             FrameLayout.LayoutParams(dp(64), dp(64), Gravity.CENTER)
         )
+
+        turnInfoPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = cardBg(Color.argb(242, 19, 22, 28), 14)
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            elevation = dp(12).toFloat()
+            visibility = View.GONE
+            addView(txt("ПОВОРОТ", 8f, Color.rgb(135, 178, 235), true).apply { tag = "turn_title" })
+            addView(txt("—", 14f, Color.WHITE, true).apply { tag = "turn_instruction"; maxLines = 2 })
+            addView(txt("", 10f, Color.rgb(176, 184, 195)).apply { tag = "turn_distance" })
+            addView(txt("", 17f, Color.rgb(116, 178, 255), true).apply { tag = "turn_lanes" })
+        }
+        homeContent.addView(turnInfoPanel, FrameLayout.LayoutParams(dp(220),
+            FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START)
+            .apply { setMargins(dp(9), dp(9), dp(9), 0) })
+
+        speedLimitBadge = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                setColor(Color.argb(245, 245, 245, 245))
+                cornerRadius = dp(9).toFloat()
+                setStroke(dp(3), Color.rgb(190, 45, 48))
+            }
+            setPadding(dp(8), dp(3), dp(8), dp(3))
+            elevation = dp(12).toFloat()
+            addView(txt("—", 19f, Color.rgb(25, 27, 30), true).apply { tag = "speed_limit_value" })
+            addView(txt("км/ч", 7f, Color.rgb(55, 58, 62), true))
+        }
+        homeContent.addView(speedLimitBadge, FrameLayout.LayoutParams(dp(56), dp(58),
+            Gravity.TOP or Gravity.END).apply { setMargins(0, dp(9), dp(9), 0) })
 
         // Compact map HUD: only route distance, remaining drive time, ETA and menu.
         val wideLayout = resources.configuration.orientation ==
@@ -1098,8 +1131,17 @@ class MainActivity : Activity() {
                         for (index in 0 until steps.length()) {
                             val maneuver = steps.optJSONObject(index) ?: continue
                             val instruction = maneuver.optString("instruction").trim()
-                            if (instruction.isNotBlank()) maneuvers.add(RouteManeuver(instruction,
-                                (offset + maneuver.optInt("begin_shape_index", 0)).coerceIn(0, (points.size - 1).coerceAtLeast(0))))
+                            if (instruction.isNotBlank()) {
+                                val lanes = maneuver.optJSONArray("turn_lanes") ?: maneuver.optJSONArray("lanes")
+                                val laneText = if (lanes != null) (0 until lanes.length()).mapNotNull { laneIndex ->
+                                    val lane = lanes.optJSONObject(laneIndex)
+                                    lane?.optString("indications")?.takeIf { it.isNotBlank() }
+                                        ?: lane?.optString("direction")?.takeIf { it.isNotBlank() }
+                                }.joinToString("   ") else ""
+                                maneuvers.add(RouteManeuver(instruction,
+                                    (offset + maneuver.optInt("begin_shape_index", 0)).coerceIn(0, (points.size - 1).coerceAtLeast(0)),
+                                    laneText))
+                            }
                         }
                     }
                     val summary = trip.optJSONObject("summary")
@@ -1362,6 +1404,7 @@ class MainActivity : Activity() {
         Location.distanceBetween(location.latitude, location.longitude, destination.latitude, destination.longitude, destinationDistance)
         checkOffRoute(location, nearestIndex, nearestDistance)
         announceUpcomingTurn(nearestIndex)
+        updateTurnInfo(nearestIndex)
         if (recoveryRouteActive && recoveryTargetPoint != null) {
             val recoveryDistance = FloatArray(1)
             Location.distanceBetween(location.latitude, location.longitude,
@@ -1397,6 +1440,35 @@ class MainActivity : Activity() {
             if (minutes >= 60) "${minutes / 60} ч ${minutes % 60} мин" else "$minutes мин"
         }
         navigationSummaryPanel?.findViewWithTag<TextView>("navigation_eta")?.text = eta
+    }
+
+    private fun updateTurnInfo(nearestIndex: Int) {
+        val next = activeRouteManeuvers.firstOrNull { it.beginShapeIndex > nearestIndex }
+        if (!navigationActive || next == null || activeRoutePoints.isEmpty()) {
+            turnInfoPanel?.visibility = View.GONE
+            return
+        }
+        var meters = 0.0
+        val end = next.beginShapeIndex.coerceAtMost(activeRoutePoints.lastIndex)
+        for (index in nearestIndex until end) {
+            val a = activeRoutePoints[index]
+            val b = activeRoutePoints[index + 1]
+            val segment = FloatArray(1)
+            Location.distanceBetween(a.latitude, a.longitude, b.latitude, b.longitude, segment)
+            meters += segment[0]
+        }
+        if (meters > 350.0) {
+            turnInfoPanel?.visibility = View.GONE
+            return
+        }
+        turnInfoPanel?.visibility = View.VISIBLE
+        turnInfoPanel?.findViewWithTag<TextView>("turn_instruction")?.text = next.instruction
+        turnInfoPanel?.findViewWithTag<TextView>("turn_distance")?.text =
+            if (meters >= 1000) String.format(Locale.US, "Через %.1f км", meters / 1000.0)
+            else "Через " + meters.toInt() + " м"
+        val laneView = turnInfoPanel?.findViewWithTag<TextView>("turn_lanes")
+        laneView?.text = next.laneGuidance
+        laneView?.visibility = if (next.laneGuidance.isBlank()) View.GONE else View.VISIBLE
     }
 
     private fun announceUpcomingTurn(nearestIndex: Int) {
@@ -1535,6 +1607,7 @@ class MainActivity : Activity() {
         navigationActive = false
         activeRouteManeuvers = emptyList()
         lastAnnouncedManeuverIndex = -1
+        turnInfoPanel?.visibility = View.GONE
         navigationArrivalSamples = 0
         navigationDestinationPoint = null
         recoveryTargetPoint = null
