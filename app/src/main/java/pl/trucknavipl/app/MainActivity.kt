@@ -1,6 +1,10 @@
 package pl.trucknavipl.app
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.Point
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -25,6 +29,10 @@ class MainActivity : Activity() {
     private val mutedColor = Color.rgb(164, 190, 211)
 
     private lateinit var mapView: MapView
+    private lateinit var rootLayout: FrameLayout
+    private var selectedMapPoint: LatLng? = null
+    private var mapPointMarker: TextView? = null
+    private var mapPointMenu: LinearLayout? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -33,13 +41,13 @@ class MainActivity : Activity() {
         window.statusBarColor = backgroundColor
         window.navigationBarColor = backgroundColor
 
-        val root = FrameLayout(this).apply {
+        rootLayout = FrameLayout(this).apply {
             setBackgroundColor(backgroundColor)
         }
 
         mapView = MapView(this)
         mapView.onCreate(savedInstanceState)
-        root.addView(
+        rootLayout.addView(
             mapView,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -194,7 +202,7 @@ class MainActivity : Activity() {
                 .apply { setMargins(0, 0, dp(14), dp(105)) }
         )
 
-        setContentView(root)
+        setContentView(rootLayout)
 
         mapView.getMapAsync { map ->
             map.setStyle("https://tiles.openfreemap.org/styles/liberty")
@@ -202,7 +210,137 @@ class MainActivity : Activity() {
                 .target(LatLng(51.9194, 19.1451))
                 .zoom(5.5)
                 .build()
+
+            map.addOnMapClickListener { point ->
+                showMapPointActions(point)
+                true
+            }
         }
+    }
+
+
+    // Контекстные действия для выбранной точки карты.
+    private fun showMapPointActions(point: LatLng) {
+        selectedMapPoint = point
+        mapPointMarker?.let { rootLayout.removeView(it) }
+        mapPointMenu?.let { rootLayout.removeView(it) }
+
+        mapView.getMapAsync { map ->
+            val screenPoint: Point = map.projection.toScreenLocation(point)
+            val marker = TextView(this).apply {
+                text = "➤"
+                textSize = 25f
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                background = rounded(Color.rgb(25, 28, 32), 24)
+                elevation = dp(12).toFloat()
+                rotation = 45f
+            }
+            val markerSize = dp(46)
+            val markerParams = FrameLayout.LayoutParams(markerSize, markerSize).apply {
+                leftMargin = (screenPoint.x - markerSize / 2).coerceIn(0, resources.displayMetrics.widthPixels - markerSize)
+                topMargin = (screenPoint.y - markerSize / 2).coerceIn(0, resources.displayMetrics.heightPixels - markerSize)
+            }
+            rootLayout.addView(marker, markerParams)
+            mapPointMarker = marker
+            showPointMenu(point)
+        }
+    }
+
+    private fun showPointMenu(point: LatLng) {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(Color.rgb(20, 22, 25), 18)
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            elevation = dp(16).toFloat()
+        }
+
+        panel.addView(label("ВЫБРАННАЯ ТОЧКА", 10f, mutedColor, true))
+        panel.addView(label(
+            String.format(java.util.Locale.US, "%.5f, %.5f", point.latitude, point.longitude),
+            11f, Color.WHITE
+        ).apply { setPadding(0, dp(7), 0, dp(10)) })
+
+        panel.addView(pointAction("➤", "Начать движение") {
+            getSharedPreferences("truck_navi_route", Context.MODE_PRIVATE)
+                .edit().putString("destination", "${point.latitude},${point.longitude}").apply()
+            closePointMenu()
+            Toast.makeText(this, "Точка назначения сохранена. Маршрут можно запустить из раздела «Маршрут».", Toast.LENGTH_LONG).show()
+        })
+        panel.addView(pointAction("☆", "Сохранить место") {
+            val prefs = getSharedPreferences("truck_navi_places", Context.MODE_PRIVATE)
+            val old = prefs.getString("saved_points", "") ?: ""
+            val entry = "${point.latitude},${point.longitude}"
+            if (old.split("\\n").none { it == entry }) {
+                prefs.edit().putString("saved_points", listOf(old, entry).filter { it.isNotBlank() }.joinToString("\\n")).apply()
+            }
+            closePointMenu()
+            Toast.makeText(this, "Место сохранено", Toast.LENGTH_SHORT).show()
+        })
+        panel.addView(pointAction("▣", "Скопировать координаты") {
+            val coordinates = String.format(java.util.Locale.US, "%.6f, %.6f", point.latitude, point.longitude)
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("Координаты", coordinates))
+            closePointMenu()
+            Toast.makeText(this, "Координаты скопированы", Toast.LENGTH_SHORT).show()
+        })
+        panel.addView(pointAction("＋", "Промежуточная точка") {
+            val prefs = getSharedPreferences("truck_navi_route", Context.MODE_PRIVATE)
+            val old = prefs.getString("via_points", "") ?: ""
+            val entry = "${point.latitude},${point.longitude}"
+            prefs.edit().putString("via_points", listOf(old, entry).filter { it.isNotBlank() }.joinToString("\\n")).apply()
+            closePointMenu()
+            Toast.makeText(this, "Промежуточная точка добавлена", Toast.LENGTH_SHORT).show()
+        })
+
+        val close = TextView(this).apply {
+            text = "Закрыть"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(mutedColor)
+            setPadding(0, dp(12), 0, dp(2))
+            setOnClickListener { closePointMenu() }
+        }
+        panel.addView(close)
+
+        val params = FrameLayout.LayoutParams(dp(244), FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.END or Gravity.CENTER_VERTICAL).apply {
+            setMargins(0, 0, dp(10), 0)
+        }
+        rootLayout.addView(panel, params)
+        mapPointMenu = panel
+        panel.translationX = dp(260).toFloat()
+        panel.animate().translationX(0f).setDuration(180).start()
+    }
+
+    private fun pointAction(symbol: String, title: String, onClick: () -> Unit): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(5), dp(12), dp(5), dp(12))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onClick() }
+        }
+        row.addView(label(symbol, 20f, Color.WHITE, true).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(30))
+        })
+        row.addView(label(title, 13f, Color.WHITE).apply {
+            gravity = Gravity.CENTER_VERTICAL
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        return row
+    }
+
+    private fun closePointMenu() {
+        mapPointMenu?.let { panel ->
+            panel.animate().translationX(dp(260).toFloat()).setDuration(140).withEndAction {
+                rootLayout.removeView(panel)
+            }.start()
+        }
+        mapPointMenu = null
+        mapPointMarker?.let { rootLayout.removeView(it) }
+        mapPointMarker = null
+        selectedMapPoint = null
     }
 
     private fun lane(arrow: String, caption: String): View {
