@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.graphics.Point
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -115,7 +114,7 @@ class MainActivity : Activity() {
         topPanel.addView(gap, LinearLayout.LayoutParams(1, dp(9)))
         topPanel.addView(guidanceRow)
 
-        root.addView(
+        rootLayout.addView(
             topPanel,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -167,7 +166,7 @@ class MainActivity : Activity() {
         actions.addView(action("☰", "Меню") { showComingSoon("Главное меню") }, weightParams())
         bottomPanel.addView(actions)
 
-        root.addView(
+        rootLayout.addView(
             bottomPanel,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -196,7 +195,7 @@ class MainActivity : Activity() {
                 }
             }
         }
-        root.addView(
+        rootLayout.addView(
             recenter,
             FrameLayout.LayoutParams(dp(52), dp(52), Gravity.END or Gravity.CENTER_VERTICAL)
                 .apply { setMargins(0, 0, dp(14), dp(105)) }
@@ -226,7 +225,7 @@ class MainActivity : Activity() {
         mapPointMenu?.let { rootLayout.removeView(it) }
 
         mapView.getMapAsync { map ->
-            val screenPoint: Point = map.projection.toScreenLocation(point)
+            val screenPoint = map.projection.toScreenLocation(point)
             val marker = TextView(this).apply {
                 text = "➤"
                 textSize = 25f
@@ -238,8 +237,8 @@ class MainActivity : Activity() {
             }
             val markerSize = dp(46)
             val markerParams = FrameLayout.LayoutParams(markerSize, markerSize).apply {
-                leftMargin = (screenPoint.x - markerSize / 2).coerceIn(0, resources.displayMetrics.widthPixels - markerSize)
-                topMargin = (screenPoint.y - markerSize / 2).coerceIn(0, resources.displayMetrics.heightPixels - markerSize)
+                leftMargin = (screenPoint.x.toInt() - markerSize / 2).coerceIn(0, resources.displayMetrics.widthPixels - markerSize)
+                topMargin = (screenPoint.y.toInt() - markerSize / 2).coerceIn(0, resources.displayMetrics.heightPixels - markerSize)
             }
             rootLayout.addView(marker, markerParams)
             mapPointMarker = marker
