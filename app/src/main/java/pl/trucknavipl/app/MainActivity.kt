@@ -51,6 +51,16 @@ import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapView
+import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.PropertyFactory.lineColor
+import org.maplibre.android.style.layers.PropertyFactory.lineWidth
+import org.maplibre.android.style.layers.PropertyFactory.lineDasharray
+import org.maplibre.android.style.layers.PropertyFactory.lineCap
+import org.maplibre.android.style.layers.PropertyFactory.lineJoin
+import org.maplibre.geojson.Feature
+import org.maplibre.geojson.LineString
+import org.maplibre.geojson.Point
 import org.maplibre.android.maps.Style
 import org.maplibre.android.annotations.Marker
 import org.maplibre.android.annotations.MarkerOptions
@@ -86,6 +96,8 @@ class MainActivity : Activity() {
     private var citySelectionLabel = ""
     private var activeRoutePolyline: Polyline? = null
     private val routePreviewPolylines = mutableListOf<Polyline>()
+    private val routeDashSourceId = "truck-route-dash-source"
+    private val routeDashLayerId = "truck-route-dash-layer"
     private var routePreviewPanel: View? = null
     private var routePreviewHeader: View? = null
     private var navigationGuidancePanel: View? = null
@@ -397,8 +409,7 @@ class MainActivity : Activity() {
             background = rounded(Color.rgb(28, 30, 35), 15)
             elevation = dp(8).toFloat()
             setOnClickListener {
-                mapView.getMapAsync { map ->
-                    val location = lastKnownLocation ?: latestNavigationFix                    if (location == null) {
+                mapView.getMapAsync { map ->                    val location = lastKnownLocation ?: latestNavigationFix                    if (location == null) {
                         Toast.makeText(this@MainActivity, "Ожидаю сигнал GPS", Toast.LENGTH_SHORT).show()
                         return@getMapAsync
                     }
@@ -797,8 +808,7 @@ class MainActivity : Activity() {
                     if (isPlace && item.optJSONArray("boundingbox")?.length() == 4) {
                         chosen = item
                         break
-                    }
-                }                val result = chosen
+                    }                }                val result = chosen
                 if (result == null) {
                     runOnUiThread { toast("Не удалось определить границы города. Уточните название.") }
                     return@Thread
@@ -1197,8 +1207,7 @@ class MainActivity : Activity() {
             points.add(LatLng(lat / 1e6, lon / 1e6))
         }
         return points
-    }
-    private fun applySelectedRoute() {
+    }    private fun applySelectedRoute() {
         val option = routeOptions.getOrNull(selectedRouteIndex) ?: return
         activeRoutePoints = option.points
         activeRouteDistanceKm = option.distanceKm
@@ -1272,7 +1281,32 @@ class MainActivity : Activity() {
         val map = truckMap
         routePreviewPolylines.forEach { line -> try { map?.removePolyline(line) } catch (_: Exception) {} }
         routePreviewPolylines.clear()
+        try {
+            map?.style?.removeLayer(routeDashLayerId)
+            map?.style?.removeSource(routeDashSourceId)
+        } catch (_: Exception) {}
         activeRoutePolyline = null
+    }
+
+    // Draw the chosen route as a fine green dashed line using a native MapLibre style layer.
+    // This keeps dashes crisp at every zoom level without creating thousands of tiny annotations.
+    private fun drawDashedSelectedRoute(map: org.maplibre.android.maps.MapLibreMap, points: List<LatLng>) {
+        if (points.size < 2) return
+        val style = map.style ?: return
+        try {
+            style.removeLayer(routeDashLayerId)
+            style.removeSource(routeDashSourceId)
+        } catch (_: Exception) {}
+        val coordinates = points.map { Point.fromLngLat(it.longitude, it.latitude) }
+        val geometry = LineString.fromLngLats(coordinates)
+        style.addSource(GeoJsonSource(routeDashSourceId, Feature.fromGeometry(geometry)))
+        style.addLayer(LineLayer(routeDashLayerId, routeDashSourceId).withProperties(
+            lineColor("#45C879"),
+            lineWidth(2.1f),
+            lineDasharray(arrayOf(2.0f, 1.8f)),
+            lineCap("round"),
+            lineJoin("round")
+        ))
     }
 
     private fun drawRoutePreviewLines() {
@@ -1286,11 +1320,8 @@ class MainActivity : Activity() {
             }
             val selected = routeOptions.getOrNull(selectedRouteIndex) ?: return@getMapAsync
             if (selected.points.size >= 2) {
-                // Valhalla geometry follows the road centreline. A narrow green stroke
-                // keeps the highlight inside the carriageway instead of painting a wide halo.
-                activeRoutePolyline = map.addPolyline(PolylineOptions().addAll(selected.points)
-                    .color(Color.rgb(76, 175, 112)).width(dp(3).toFloat()))
-                routePreviewPolylines.add(activeRoutePolyline!!)
+                // Variant 4: a precise, narrow green dash pattern aligned to the road centreline.
+                drawDashedSelectedRoute(map, selected.points)
                 try {
                     // Fit only the currently selected route from its first point to its destination.
                     // Alternatives can take different corridors and must not zoom the chosen route out.
@@ -1373,9 +1404,7 @@ class MainActivity : Activity() {
             if (activeRoutePoints.size < 2) return@getMapAsync
             routePreviewPolylines.add(map.addPolyline(PolylineOptions().addAll(activeRoutePoints)
                 .color(Color.rgb(245, 247, 250)).width(dp(10).toFloat())))
-            activeRoutePolyline = map.addPolyline(PolylineOptions().addAll(activeRoutePoints)
-                .color(Color.rgb(38, 132, 255)).width(dp(6).toFloat()))
-            routePreviewPolylines.add(activeRoutePolyline!!)
+            drawDashedSelectedRoute(map, activeRoutePoints)
         }
     }
 
@@ -1597,8 +1626,7 @@ class MainActivity : Activity() {
                 val summary = trip.optJSONObject("summary") ?: leg.optJSONObject("summary") ?: JSONObject()
                 val steps = leg.optJSONArray("maneuvers") ?: JSONArray()
                 val maneuvers = (0 until steps.length()).mapNotNull { i ->
-                    val maneuver = steps.optJSONObject(i) ?: return@mapNotNull null                    val instruction = maneuver.optString("instruction").trim()
-                    if (instruction.isBlank()) null else RouteManeuver(instruction,
+                    val maneuver = steps.optJSONObject(i) ?: return@mapNotNull null                    val instruction = maneuver.optString("instruction").trim()                    if (instruction.isBlank()) null else RouteManeuver(instruction,
                         maneuver.optInt("begin_shape_index", 0).coerceIn(0, (points.size - 1).coerceAtLeast(0)))
                 }
                 val option = RouteOption(points, summary.optDouble("length", 0.0),
@@ -1997,7 +2025,6 @@ class MainActivity : Activity() {
             if (providers.isEmpty()) {
                 locationInfo?.text = "GPS  •  ВКЛЮЧИ ГЕОЛОКАЦИЮ"
                 return            }
-
             val knownFixes = providers.mapNotNull { provider ->
                 try { locationManager.getLastKnownLocation(provider) } catch (_: SecurityException) { null }
             }.filter { it.time > System.currentTimeMillis() - 20_000L }
@@ -2397,8 +2424,7 @@ class MainActivity : Activity() {
 
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
+            gravity = Gravity.CENTER_VERTICAL        }
         val heading = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
