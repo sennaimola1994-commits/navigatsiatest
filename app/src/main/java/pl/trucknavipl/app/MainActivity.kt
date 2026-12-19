@@ -1077,8 +1077,13 @@ class MainActivity : Activity() {
                     }.build()
                     mapView.post {
                         try {
-                            val padding = dp(88)
-                            map.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, padding))
+                            val sidePadding = dp(28)
+                            // Reserve the full height of the route chooser so the
+                            // destination end of the route is not hidden behind the panel.
+                            val bottomPadding = (routePreviewPanel?.height ?: dp(220)) + dp(22)
+                            map.animateCamera(CameraUpdateFactory.newLatLngBounds(
+                                bounds, sidePadding, dp(30), sidePadding, bottomPadding
+                            ))
                         } catch (_: Exception) {
                             map.animateCamera(CameraUpdateFactory.newLatLngZoom(selected.points.last(), 6.0))
                         }
