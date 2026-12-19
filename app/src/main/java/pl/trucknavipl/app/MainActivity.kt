@@ -91,6 +91,8 @@ class MainActivity : Activity() {
     private var navigationGuidancePanel: View? = null
     private var navigationSummaryPanel: View? = null
     private var homeBottomDock: View? = null
+    private var homeBottomDockParams: FrameLayout.LayoutParams? = null
+    private var navigationCameraFocusedForStart = false
     private var turnInfoPanel: LinearLayout? = null
     private var speedLimitBadge: LinearLayout? = null
     private var dashboardMetricsContainer: LinearLayout? = null
@@ -329,16 +331,16 @@ class MainActivity : Activity() {
             })
         }
         bottomPanel.addView(menuButton, LinearLayout.LayoutParams(dp(34), dp(34)).apply { leftMargin = dp(4) })
-        navigationSummaryPanel = bottomPanel
         homeBottomDock = bottomPanel
-        homeContent.addView(bottomPanel, FrameLayout.LayoutParams(
+        homeBottomDockParams = FrameLayout.LayoutParams(
             if (wideLayout) dp(420) else FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.WRAP_CONTENT,
             if (wideLayout) Gravity.END or Gravity.BOTTOM else Gravity.BOTTOM
         ).apply {
             if (wideLayout) setMargins(0, 0, dp(9), dp(8))
             else setMargins(dp(7), 0, dp(7), dp(7))
-        })
+        }
+        homeContent.addView(bottomPanel, homeBottomDockParams)
 
         // Small floating day/night switch stays separate from the three primary dock actions.
         mapThemeButton = TextView(this).apply {
@@ -1322,6 +1324,7 @@ class MainActivity : Activity() {
     private fun startNavigation() {
         if (activeRoutePoints.size < 2) { toast("Сначала выберите корректный маршрут"); return }
         navigationActive = true
+        navigationCameraFocusedForStart = false
         navigationArrivalSamples = 0
         navigationDestinationPoint = activeRoutePoints.lastOrNull()
         recoveryTargetPoint = null
@@ -1348,10 +1351,11 @@ class MainActivity : Activity() {
     private fun focusNavigationCamera() {
         mapView.post {
             mapView.getMapAsync { map ->
-                val fix = latestNavigationFix
+                val fix = latestNavigationFix ?: lastKnownLocation
                 val target = fix?.let { LatLng(it.latitude, it.longitude) }
                     ?: activeRoutePoints.firstOrNull()
                     ?: return@getMapAsync
+                navigationCameraFocusedForStart = fix != null
                 val heading = fix?.takeIf { it.hasBearing() }?.bearing ?: lastHeading
                 navigationDisplayLatitude = target.latitude
                 navigationDisplayLongitude = target.longitude
@@ -1956,7 +1960,9 @@ class MainActivity : Activity() {
         routePreviewHeader = null
         navigationGuidancePanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
         navigationGuidancePanel = null
-        navigationSummaryPanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        navigationSummaryPanel?.takeIf { it !== homeBottomDock }?.let {
+            (it.parent as? ViewGroup)?.removeView(it)
+        }
         navigationSummaryPanel = null
         root.removeAllViews()
         (mapView.parent as? ViewGroup)?.removeView(mapView)
@@ -1966,7 +1972,12 @@ class MainActivity : Activity() {
         // persistent home dock after those screens detach the navigation summary.
         homeBottomDock?.let { dock ->
             (dock.parent as? ViewGroup)?.removeView(dock)
-            homeContent.addView(dock)
+            val params = homeBottomDockParams?.let { FrameLayout.LayoutParams(it) }
+                ?: FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
+                    setMargins(dp(7), 0, dp(7), dp(7))
+                }
+            dock.visibility = View.VISIBLE
+            homeContent.addView(dock, params)
             dock.bringToFront()
         }
         mapThemeButton?.bringToFront()
@@ -2107,7 +2118,10 @@ class MainActivity : Activity() {
         smoothedLocation = filtered
         latestNavigationFix = Location(filtered)
         lastKnownLocation = filtered
-        if (navigationActive) updateNavigationProgress(filtered)
+        if (navigationActive) {
+            updateNavigationProgress(filtered)
+            if (!navigationCameraFocusedForStart) focusNavigationCamera()
+        }
         lastGpsReceivedElapsedMs = SystemClock.elapsedRealtime()
         locationArrowView?.visibility = View.VISIBLE
         locationArrowView?.rotation = 0f
