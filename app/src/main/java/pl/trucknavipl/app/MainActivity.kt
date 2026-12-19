@@ -635,7 +635,7 @@ class MainActivity : Activity() {
         val city = autocompleteField(
             b, "Город", "Начните вводить город (например, Poznań)", "city"
         ) { cityQuery ->
-            "Polska $cityQuery"
+            cityQuery
         }
         val street = autocompleteField(
             b, "Улица", "Сначала выберите город", "street"
@@ -649,7 +649,6 @@ class MainActivity : Activity() {
             street.hint = if (street.isEnabled) "Начните вводить улицу" else "Сначала выберите город"
             street.requestFocus()
         }
-        street.setOnItemClickListener { _, _, _, _ -> }
         val house = field(b, "Номер дома", "")
         b.addView(note("Подсказки появляются по мере ввода. Сначала выберите город, затем улицу. После ввода номера дома приложение найдёт координаты и построит грузовой маршрут."))
         b.addView(primary("Найти адрес и построить маршрут") {
