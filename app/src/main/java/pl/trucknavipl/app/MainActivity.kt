@@ -1333,6 +1333,33 @@ class MainActivity : Activity() {
         drawActiveNavigationRoute()
         navigationFollowEnabled = true
         latestNavigationFix?.let { updateNavigationProgress(it) }
+        focusNavigationCamera()
+    }
+
+    // Switch from the full-route overview to a close, forward-facing driving view
+    // as soon as the driver starts the selected route.
+    private fun focusNavigationCamera() {
+        mapView.post {
+            mapView.getMapAsync { map ->
+                val fix = latestNavigationFix
+                val target = fix?.let { LatLng(it.latitude, it.longitude) }
+                    ?: activeRoutePoints.firstOrNull()
+                    ?: return@getMapAsync
+                val heading = fix?.takeIf { it.hasBearing() }?.bearing ?: lastHeading
+                navigationDisplayLatitude = target.latitude
+                navigationDisplayLongitude = target.longitude
+                navigationDisplayBearing = heading
+                lastHeading = heading
+                navigationFollowEnabled = true
+                val camera = CameraPosition.Builder()
+                    .target(target)
+                    .zoom(17.5)
+                    .bearing(heading.toDouble())
+                    .tilt(48.0)
+                    .build()
+                map.animateCamera(CameraUpdateFactory.newCameraPosition(camera), 850)
+            }
+        }
     }
 
     private fun drawActiveNavigationRoute() {
