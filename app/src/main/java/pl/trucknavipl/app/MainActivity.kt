@@ -84,6 +84,7 @@ class MainActivity : Activity() {
     private var activeRoutePolyline: Polyline? = null
     private val routePreviewPolylines = mutableListOf<Polyline>()
     private var routePreviewPanel: View? = null
+    private var routePreviewHeader: View? = null
     private var navigationGuidancePanel: View? = null
     private var navigationActive = false
     private var navigationArrivalSamples = 0
@@ -1047,6 +1048,7 @@ class MainActivity : Activity() {
             addView(txt("ВЫБОР МАРШРУТА", 11f, muted, true))
             addView(txt(activeRouteDestination, 14f, white, true))
         }, weight())
+        routePreviewHeader = header
         homeContent.addView(header, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply {
             setMargins(dp(10), dp(10), dp(10), 0)
         })
@@ -1099,6 +1101,8 @@ class MainActivity : Activity() {
     private fun clearRoutePreview() {
         routePreviewPanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
         routePreviewPanel = null
+        routePreviewHeader?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        routePreviewHeader = null
         clearRouteLines()
     }
 
@@ -1520,6 +1524,8 @@ class MainActivity : Activity() {
         currentBackAction = null
         routePreviewPanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
         routePreviewPanel = null
+        routePreviewHeader?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        routePreviewHeader = null
         navigationGuidancePanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
         navigationGuidancePanel = null
         root.removeAllViews()
