@@ -90,6 +90,12 @@ class MainActivity : Activity() {
     private var dashboardMetricsContainer: LinearLayout? = null
     private var navigationActive = false
     private var navigationArrivalSamples = 0
+    private var navigationDestinationPoint: LatLng? = null
+    private var recoveryTargetPoint: LatLng? = null
+    private var offRouteSamples = 0
+    private var rerouteInProgress = false
+    private var recoveryRouteActive = false
+    private var lastRerouteAtMs = 0L
     private var activeRoutePoints: List<LatLng> = emptyList()
     private var activeRouteDistanceKm = 0.0
     private var activeRouteDurationSeconds = 0.0
@@ -196,110 +202,55 @@ class MainActivity : Activity() {
             FrameLayout.LayoutParams(dp(64), dp(64), Gravity.CENTER)
         )
 
-        // Reference-inspired truck cockpit dock: search, five service shortcuts and route footer.
+        // Compact map HUD: only route distance, remaining drive time, ETA and menu.
         val wideLayout = resources.configuration.orientation ==
             android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
             resources.configuration.smallestScreenWidthDp >= 600
-
         val bottomPanel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.rgb(20, 34, 49), Color.rgb(10, 21, 33))).apply {
-                cornerRadius = dp(19).toFloat()
-                setStroke(dp(1), Color.rgb(65, 91, 112))
-            }
-            setPadding(dp(10), dp(9), dp(10), dp(9))
-            elevation = dp(12).toFloat()
-        }
-
-        val searchRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = rounded(Color.rgb(37, 54, 70), 13)
-            setPadding(dp(11), 0, dp(9), 0)
-            isClickable = true
-            isFocusable = true
-            contentDescription = "Поиск адреса, стоянки или терминала"
-            setOnClickListener { showRouteMenu() }
-        }
-        searchRow.addView(TextView(this).apply {
-            text = "⌕"; textSize = 25f; setTextColor(Color.rgb(194, 215, 230)); gravity = Gravity.CENTER
-        }, LinearLayout.LayoutParams(dp(31), dp(43)))
-        searchRow.addView(TextView(this).apply {
-            text = "Поиск адреса, стоянки, терминала..."; textSize = 12f
-            setTextColor(Color.rgb(204, 216, 226)); gravity = Gravity.CENTER_VERTICAL
-        }, LinearLayout.LayoutParams(0, dp(43), 1f))
-        searchRow.addView(TextView(this).apply {
-            text = "⌖"; textSize = 20f; setTextColor(Color.rgb(194, 215, 230)); gravity = Gravity.CENTER
-        }, LinearLayout.LayoutParams(dp(29), dp(43)))
-        bottomPanel.addView(searchRow)
-
-        val services = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
-            setPadding(0, dp(9), 0, dp(8))
-        }
-        data class DockService(val glyph: String, val caption: String, val action: () -> Unit)
-        val serviceItems = listOf(
-            DockService("P", "Стоянки") { showRouteMenu() },
-            DockService("⛽", "Топливо") { showRouteMenu() },
-            DockService("⚖", "Вес / платные") { showRouteMenu() },
-            DockService("◷", "Тахограф") {
-                AlertDialog.Builder(this).setTitle("Тахограф")
-                    .setMessage("Раздел контроля времени вождения и отдыха будет подключён к данным тахографа.")
-                    .setPositiveButton("ОК", null).show()
-            },
-            DockService("⚙", "Настройки") { showMainMenu() }
-        )
-        serviceItems.forEach { item ->
-            val cell = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-                isClickable = true; isFocusable = true; contentDescription = item.caption
-                setOnClickListener { item.action() }
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.rgb(27, 30, 36), Color.rgb(14, 16, 20))).apply {
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), Color.rgb(64, 69, 78))
             }
-            cell.addView(TextView(this).apply {
-                text = item.glyph; textSize = if (item.glyph == "⛽") 24f else 23f
+            setPadding(dp(8), dp(7), dp(8), dp(7))
+            elevation = dp(12).toFloat()
+        }
+        fun hudMetric(caption: String, tagName: String, value: String): LinearLayout =
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setTextColor(if (item.glyph == "P") Color.rgb(112, 205, 255) else Color.rgb(211, 224, 235))
-                background = rounded(Color.rgb(39, 61, 79), 12); elevation = dp(2).toFloat()
-            }, LinearLayout.LayoutParams(dp(42), dp(42)))
-            cell.addView(TextView(this).apply {
-                text = item.caption; textSize = 8.5f; setTextColor(Color.rgb(205, 216, 225))
-                gravity = Gravity.CENTER; maxLines = 1
-            }, LinearLayout.LayoutParams(-1, dp(23)))
-            services.addView(cell, LinearLayout.LayoutParams(0, dp(68), 1f))
-        }
-        bottomPanel.addView(services)
-
-        val footer = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = rounded(Color.rgb(31, 49, 65), 14)
-            setPadding(dp(10), dp(7), dp(7), dp(7))
-        }
-        val footerInfo = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL }
-        footerInfo.addView(TextView(this).apply {
-            text = if (navigationActive && activeRouteDistanceKm > 0) "МАРШРУТ АКТИВЕН · " + String.format(Locale.getDefault(), "%.0f км", activeRouteDistanceKm) else "МАРШРУТ НЕ НАЧАТ"
-            textSize = 10f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.rgb(238, 243, 248))
-        })
-        footerInfo.addView(TextView(this).apply {
-            text = if (activeRouteDestination.isNotBlank()) activeRouteDestination else "Выберите пункт назначения"
-            textSize = 9f; setTextColor(Color.rgb(177, 197, 212)); maxLines = 1
-        })
-        footer.addView(footerInfo, LinearLayout.LayoutParams(0, dp(40), 1f))
-        footer.addView(TextView(this).apply {
-            text = if (navigationActive) "К МАРШРУТУ  ›" else "ПОЕХАЛИ  ›"
-            textSize = 11f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.rgb(31, 158, 194), Color.rgb(22, 126, 166))).apply {
-                cornerRadius = dp(10).toFloat(); setStroke(dp(1), Color.rgb(80, 207, 230))
+                setPadding(dp(5), dp(2), dp(5), dp(2))
+                addView(TextView(this@MainActivity).apply {
+                    text = value; textSize = 15f; typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(Color.rgb(245, 246, 248)); gravity = Gravity.CENTER
+                    tag = tagName
+                })
+                addView(TextView(this@MainActivity).apply {
+                    text = caption; textSize = 8f; setTextColor(Color.rgb(158, 164, 174))
+                    gravity = Gravity.CENTER
+                })
             }
+        bottomPanel.addView(hudMetric("КМ ДО ФИНИША", "navigation_remaining", "--"), LinearLayout.LayoutParams(0, dp(42), 1f))
+        bottomPanel.addView(View(this).apply { setBackgroundColor(Color.rgb(66, 70, 78)) },
+            LinearLayout.LayoutParams(dp(1), dp(28)))
+        bottomPanel.addView(hudMetric("ОСТАЛОСЬ ЕХАТЬ", "navigation_time_left", "--"), LinearLayout.LayoutParams(0, dp(42), 1f))
+        bottomPanel.addView(View(this).apply { setBackgroundColor(Color.rgb(66, 70, 78)) },
+            LinearLayout.LayoutParams(dp(1), dp(28)))
+        bottomPanel.addView(hudMetric("ПРИБЫТИЕ", "navigation_eta", "--:--"), LinearLayout.LayoutParams(0, dp(42), 1f))
+        val menuButton = TextView(this).apply {
+            text = "☰"; textSize = 21f; gravity = Gravity.CENTER
+            setTextColor(Color.rgb(239, 241, 244))
+            background = rounded(Color.rgb(42, 46, 54), 13)
+            contentDescription = "Меню"
             isClickable = true; isFocusable = true
-            setOnClickListener { showRouteMenu() }
-        }, LinearLayout.LayoutParams(dp(126), dp(40)).apply { leftMargin = dp(7) })
-        bottomPanel.addView(footer)
-
+            setOnClickListener { showMainMenu() }
+        }
+        bottomPanel.addView(menuButton, LinearLayout.LayoutParams(dp(43), dp(43)).apply { leftMargin = dp(5) })
+        navigationSummaryPanel = bottomPanel
         homeContent.addView(bottomPanel, FrameLayout.LayoutParams(
-            if (wideLayout) dp(390) else FrameLayout.LayoutParams.MATCH_PARENT,
+            if (wideLayout) dp(420) else FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.WRAP_CONTENT,
             if (wideLayout) Gravity.END or Gravity.BOTTOM else Gravity.BOTTOM
         ).apply {
@@ -1119,6 +1070,11 @@ class MainActivity : Activity() {
         if (activeRoutePoints.size < 2) { toast("Сначала выберите корректный маршрут"); return }
         navigationActive = true
         navigationArrivalSamples = 0
+        navigationDestinationPoint = activeRoutePoints.lastOrNull()
+        recoveryTargetPoint = null
+        offRouteSamples = 0
+        recoveryRouteActive = false
+        rerouteInProgress = false
         routePreviewPanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
         routePreviewPanel = null
         showHome()
@@ -1129,7 +1085,6 @@ class MainActivity : Activity() {
                 .setPositiveButton("Завершить") { _, _ -> finishNavigation() }.show()
         }
         drawActiveNavigationRoute()
-        showNavigationGuidance()
         navigationFollowEnabled = true
         latestNavigationFix?.let { updateNavigationProgress(it) }
     }
@@ -1200,9 +1155,20 @@ class MainActivity : Activity() {
             Location.distanceBetween(location.latitude, location.longitude, point.latitude, point.longitude, result)
             if (result[0] < nearestDistance) { nearestDistance = result[0]; nearestIndex = index }
         }
-        val destination = activeRoutePoints.last()
+        val destination = navigationDestinationPoint ?: activeRoutePoints.last()
         val destinationDistance = FloatArray(1)
         Location.distanceBetween(location.latitude, location.longitude, destination.latitude, destination.longitude, destinationDistance)
+        checkOffRoute(location, nearestIndex, nearestDistance)
+        if (recoveryRouteActive && recoveryTargetPoint != null) {
+            val recoveryDistance = FloatArray(1)
+            Location.distanceBetween(location.latitude, location.longitude,
+                recoveryTargetPoint!!.latitude, recoveryTargetPoint!!.longitude, recoveryDistance)
+            if (recoveryDistance[0] <= 85f && !rerouteInProgress) {
+                recoveryRouteActive = false
+                recoveryTargetPoint = null
+                requestNavigationReroute(destination, recovery = false)
+            }
+        }
         if (destinationDistance[0] <= 65f) navigationArrivalSamples++ else navigationArrivalSamples = 0
         if (navigationArrivalSamples >= 3) { finishNavigation(arrived = true); return }
 
@@ -1228,29 +1194,132 @@ class MainActivity : Activity() {
         }
         summary?.findViewWithTag<TextView>("navigation_eta")?.text = eta
 
-        val next = routeOptions.getOrNull(selectedRouteIndex)?.maneuvers
-            ?.firstOrNull { it.beginShapeIndex > nearestIndex + 2 }
-        val panel = navigationGuidancePanel as? ViewGroup ?: return
-        val instruction = panel.findViewWithTag<TextView>("navigation_instruction")
-        val distance = panel.findViewWithTag<TextView>("navigation_distance")
-        if (next == null) {
-            instruction?.text = "Продолжайте движение к пункту назначения"
-            distance?.text = "До прибытия: ${destinationDistance[0].toInt()} м"
-        } else {
-            val maneuverPoint = activeRoutePoints.getOrNull(next.beginShapeIndex)
-            val meters = if (maneuverPoint != null) {
-                val result = FloatArray(1)
-                Location.distanceBetween(location.latitude, location.longitude, maneuverPoint.latitude, maneuverPoint.longitude, result)
-                result[0].toInt()
-            } else 0
-            instruction?.text = next.instruction
-            distance?.text = if (meters >= 1000) "%.1f км".format(Locale.US, meters / 1000f) else "$meters м"
+        // Navigation stays map-first: no persistent instruction banner at the top.
+        // The bottom HUD contains only distance, remaining drive time and ETA.
+        navigationSummaryPanel?.findViewWithTag<TextView>("navigation_remaining")?.text =
+            "%.1f км".format(Locale.US, remainingKm)
+        navigationSummaryPanel?.findViewWithTag<TextView>("navigation_time_left")?.text = run {
+            val minutes = (remainingSeconds / 60).toInt()
+            if (minutes >= 60) "${minutes / 60} ч ${minutes % 60} мин" else "$minutes мин"
         }
+        navigationSummaryPanel?.findViewWithTag<TextView>("navigation_eta")?.text = eta
+    }
+
+    private fun checkOffRoute(location: Location, nearestIndex: Int, nearestDistance: Float) {
+        if (!navigationActive || rerouteInProgress) return
+        if (location.hasAccuracy() && location.accuracy > 40f) return
+        if (SystemClock.elapsedRealtime() - lastRerouteAtMs < 12_000L) return
+        if (nearestDistance > 95f) offRouteSamples++ else offRouteSamples = 0
+        if (offRouteSamples < 3) return
+        offRouteSamples = 0
+        val destination = navigationDestinationPoint ?: activeRoutePoints.lastOrNull() ?: return
+        if (!recoveryRouteActive) {
+            val target = activeRoutePoints.getOrNull(nearestIndex) ?: return
+            recoveryTargetPoint = target
+            requestNavigationReroute(target, recovery = true)
+            toast("Вы отклонились от маршрута. Строим путь для возврата.")
+        } else {
+            // The suggested return manoeuvre was missed: route from the live GPS fix
+            // directly to the original destination instead of repeating the same advice.
+            recoveryRouteActive = false
+            recoveryTargetPoint = null
+            requestNavigationReroute(destination, recovery = false)
+            toast("Поворот для возврата пропущен. Перестраиваем путь от текущего положения.")
+        }
+    }
+
+    private fun requestNavigationReroute(destination: LatLng, recovery: Boolean) {
+        val origin = latestNavigationFix ?: lastKnownLocation ?: return
+        if (rerouteInProgress) return
+        rerouteInProgress = true
+        lastRerouteAtMs = SystemClock.elapsedRealtime()
+        val prefs = getPreferences(0)
+        val mass = profileNumber("truck_mass", 40.0)
+        val heightText = prefs.getString("truck_height", "4,0 м") ?: "4,0 м"
+        val widthText = prefs.getString("truck_width", "2,55 м") ?: "2,55 м"
+        val height = if (heightText.contains("До 3")) 3.0 else if (heightText.contains("3,0–3,5")) 3.5 else 4.0
+        val width = if (widthText.contains("До 2,3")) 2.3 else if (widthText.contains("2,3–2,5")) 2.5 else 2.55
+        val adr = (prefs.getString("truck_adr", "Нет ADR") ?: "Нет ADR").contains("Есть")
+        val request = JSONObject().put("locations", JSONArray()
+            .put(JSONObject().put("lat", origin.latitude).put("lon", origin.longitude))
+            .put(JSONObject().put("lat", destination.latitude).put("lon", destination.longitude)))
+            .put("costing", "truck")
+            .put("costing_options", JSONObject().put("truck", JSONObject()
+                .put("height", height).put("width", width)
+                .put("length", profileNumber("truck_total_length", 16.5))
+                .put("weight", mass).put("axle_load", profileNumber("truck_axle_load", 9.0))
+                .put("axle_count", profileNumber("truck_axle_count", 5.0).toInt())
+                .put("hazmat", adr).put("use_truck_route", 0.8)))
+            .put("units", "kilometers").put("directions_type", "maneuvers")
+            .put("shape_format", "polyline6").put("alternates", 0)
+        Thread {
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (URL("https://valhalla1.openstreetmap.de/route").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 15000
+                    readTimeout = 30000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    setRequestProperty("User-Agent", "TruckersPolska/1.0 (Android)")
+                }
+                connection.outputStream.use { it.write(request.toString().toByteArray(Charsets.UTF_8)) }
+                val status = connection.responseCode
+                val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+                val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                if (status !in 200..299) throw IllegalStateException("HTTP $status")
+                val trip = JSONObject(body).getJSONObject("trip")
+                val leg = trip.getJSONArray("legs").getJSONObject(0)
+                val points = decodePolyline6(leg.getString("shape"))
+                val summary = trip.optJSONObject("summary") ?: leg.optJSONObject("summary") ?: JSONObject()
+                val steps = leg.optJSONArray("maneuvers") ?: JSONArray()
+                val maneuvers = (0 until steps.length()).mapNotNull { i ->
+                    val maneuver = steps.optJSONObject(i) ?: return@mapNotNull null
+                    val instruction = maneuver.optString("instruction").trim()
+                    if (instruction.isBlank()) null else RouteManeuver(instruction,
+                        maneuver.optInt("begin_shape_index", 0).coerceIn(0, (points.size - 1).coerceAtLeast(0)))
+                }
+                val option = RouteOption(points, summary.optDouble("length", 0.0),
+                    summary.optDouble("time", 0.0), maneuvers.take(4).map { it.instruction },
+                    if (recovery) "Возврат на маршрут" else "Перестроенный маршрут", maneuvers)
+                if (points.size < 2) throw IllegalStateException("Маршрут не найден")
+                runOnUiThread {
+                    rerouteInProgress = false
+                    if (!navigationActive) return@runOnUiThread
+                    routeOptions = listOf(option)
+                    selectedRouteIndex = 0
+                    activeRoutePoints = option.points
+                    activeRouteDistanceKm = option.distanceKm
+                    activeRouteDurationSeconds = option.durationSeconds
+                    if (recovery) recoveryRouteActive = true
+                    else {
+                        recoveryRouteActive = false
+                        recoveryTargetPoint = null
+                    }
+                    drawActiveNavigationRoute()
+                    latestNavigationFix?.let { updateNavigationProgress(it) }
+                    if (!recovery) toast("Маршрут обновлён от текущего положения.")
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    rerouteInProgress = false
+                    offRouteSamples = 0
+                    toast("Не удалось перестроить маршрут. Повторим при следующем GPS-обновлении.")
+                }
+            } finally {
+                connection?.disconnect()
+            }
+        }.start()
     }
 
     private fun finishNavigation(arrived: Boolean = false) {
         navigationActive = false
         navigationArrivalSamples = 0
+        navigationDestinationPoint = null
+        recoveryTargetPoint = null
+        offRouteSamples = 0
+        rerouteInProgress = false
+        recoveryRouteActive = false
         navigationGuidancePanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
         navigationGuidancePanel = null
         navigationSummaryPanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
