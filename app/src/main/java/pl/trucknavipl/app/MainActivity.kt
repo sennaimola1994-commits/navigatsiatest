@@ -1005,31 +1005,15 @@ class MainActivity : Activity() {
         showHome()
         currentBackAction = { clearRoutePreview(); showRouteMenu() }
 
-        val header = row().apply {
-            gravity = Gravity.CENTER_VERTICAL
-            background = cardBg(panel, 16)
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            elevation = dp(10).toFloat()
-        }
-        header.addView(textButton("‹").apply {
-            contentDescription = "Назад"
-            setOnClickListener { clearRoutePreview(); showRouteMenu() }
-        })
-        header.addView(col().apply {
-            addView(txt("ВЫБОР МАРШРУТА", 11f, muted, true))
-            addView(txt(activeRouteDestination, 14f, white, true))
-        }, weight())
-        routePreviewHeader = header
-        homeContent.addView(header, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply {
-            setMargins(dp(10), dp(10), dp(10), 0)
-        })
-
         val panel = col().apply {
-            background = cardBg(panel, 20)
-            setPadding(dp(12), dp(11), dp(12), dp(10))
+            background = cardBg(Color.rgb(20, 23, 29), 18)
+            setPadding(dp(10), dp(9), dp(10), dp(9))
             elevation = dp(12).toFloat()
         }
-        panel.addView(txt("Варианты грузового маршрута", 13f, white, true))
+        panel.addView(txt("МАРШРУТ ДО ПУНКТА НАЗНАЧЕНИЯ", 9f, muted, true))
+        panel.addView(txt(activeRouteDestination, 13f, white, true)
+            .apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+        panel.addView(txt("Выберите вариант", 10f, muted))
         val cardsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         routeOptions.forEachIndexed { index, option ->
             val selected = index == selectedRouteIndex
@@ -1037,8 +1021,8 @@ class MainActivity : Activity() {
             val m = ((option.durationSeconds % 3600) / 60).toInt()
             val card = col().apply {
                 background = cardBg(if (selected) Color.rgb(38, 48, 65) else panel2, 15)
-                setPadding(dp(12), dp(10), dp(12), dp(10))
-                minimumWidth = dp(154)
+                setPadding(dp(10), dp(9), dp(10), dp(9))
+                minimumWidth = dp(142)
                 isClickable = true
                 isFocusable = true
                 setOnClickListener {
@@ -1049,19 +1033,18 @@ class MainActivity : Activity() {
             }
             card.addView(txt(if (selected) "●  ВЫБРАН" else option.label, 10f,
                 if (selected) Color.rgb(112, 174, 255) else muted, true))
-            card.addView(txt("%.1f км".format(Locale.US, option.distanceKm), 21f, white, true))
+            card.addView(txt("%.0f км".format(Locale.US, option.distanceKm), 20f, white, true))
             card.addView(txt(if (h > 0) "$h ч $m мин" else "$m мин", 12f, muted))
+            card.addView(txt(if (selected) "Оптимальный выбор" else "Другой вариант", 9f, muted))
             if (adr) card.addView(txt("ADR учтён", 10f, muted))
-            cardsRow.addView(card, LinearLayout.LayoutParams(dp(166), -2).apply { marginEnd = dp(8) })
+            cardsRow.addView(card, LinearLayout.LayoutParams(dp(150), -2).apply { marginEnd = dp(7) })
         }
         val horizontal = android.widget.HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             addView(cardsRow)
         }
         panel.addView(horizontal, match().apply { topMargin = dp(9); bottomMargin = dp(5) })
-        panel.addView(primary("Вперёд") { startNavigation() })
-        panel.addView(txt("Маршрут рассчитан с учётом параметров профиля грузовика. Дорожные знаки и ограничения отображаются только при наличии соответствующих данных.", 10f, muted)
-            .apply { setPadding(dp(2), dp(5), dp(2), 0) })
+        panel.addView(primary("Начать движение") { startNavigation() })
         routePreviewPanel = panel
         homeContent.addView(panel, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
             setMargins(dp(9), 0, dp(9), dp(9))
@@ -1142,37 +1125,46 @@ class MainActivity : Activity() {
 
     private fun showNavigationGuidance() {
         navigationGuidancePanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
-        val panel = col().apply {
-            background = cardBg(Color.rgb(20, 23, 29), 17)
-            setPadding(dp(13), dp(10), dp(13), dp(10))
-            elevation = dp(12).toFloat()
-        }
-        panel.addView(txt("СЛЕДУЮЩИЙ МАНЁВР", 9f, Color.rgb(137, 183, 245), true))
-        panel.addView(txt("Следуйте по выделенному маршруту", 16f, white, true)
-            .apply { tag = "navigation_instruction" })
-        panel.addView(txt("Ожидание данных GPS", 11f, muted).apply { tag = "navigation_distance" })
-        panel.addView(secondary("Завершить навигацию") { finishNavigation() })
-        navigationGuidancePanel = panel
-        homeContent.addView(panel, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply {
-            setMargins(dp(10), dp(68), dp(10), 0)
-        })
+        navigationGuidancePanel = null
 
         val summary = row().apply {
-            background = cardBg(Color.rgb(20, 23, 29), 17)
-            setPadding(dp(13), dp(10), dp(13), dp(10))
-            elevation = dp(12).toFloat()
+            gravity = Gravity.CENTER_VERTICAL
+            background = cardBg(Color.argb(238, 20, 23, 29), 16)
+            setPadding(dp(8), dp(7), dp(7), dp(7))
+            elevation = dp(10).toFloat()
         }
-        fun summaryMetric(caption: String, tagName: String, initial: String): LinearLayout =
+        fun gauge(caption: String, tagName: String, initial: String): LinearLayout =
             col().apply {
-                addView(txt(caption, 9f, muted, true))
-                addView(txt(initial, 16f, white, true).apply { tag = tagName })
+                gravity = Gravity.CENTER
+                setPadding(dp(6), dp(2), dp(6), dp(2))
+                addView(txt(caption, 8f, muted, true))
+                addView(txt(initial, 15f, white, true).apply { tag = tagName })
             }
-        summary.addView(summaryMetric("ОСТАЛОСЬ", "navigation_remaining", "-- км"), weight())
-        summary.addView(summaryMetric("В ПУТИ", "navigation_time_left", "--"), weight())
-        summary.addView(summaryMetric("ПРИБЫТИЕ", "navigation_eta", "--:--"), weight())
+        summary.addView(gauge("КМ ОСТАЛОСЬ", "navigation_remaining", "--"), weight())
+        summary.addView(gauge("ВРЕМЯ В ПУТИ", "navigation_time_left", "--"), weight())
+        summary.addView(gauge("ПРИБЫТИЕ", "navigation_eta", "--:--"), weight())
+        val cancel = TextView(this).apply {
+            text = "×"
+            textSize = 23f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(238, 240, 244))
+            background = rounded(Color.rgb(52, 55, 62), 11)
+            contentDescription = "Сбросить маршрут"
+            isClickable = true
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity)
+                    .setMessage("Отменить текущий маршрут?")
+                    .setNegativeButton("Нет", null)
+                    .setPositiveButton("Отменить") { _, _ -> finishNavigation() }
+                    .show()
+            }
+        }
+        summary.addView(cancel, LinearLayout.LayoutParams(dp(36), dp(36)).apply {
+            leftMargin = dp(4)
+        })
         navigationSummaryPanel = summary
         homeContent.addView(summary, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
-            setMargins(dp(10), 0, dp(10), dp(10))
+            setMargins(dp(7), 0, dp(7), dp(7))
         })
     }
 
