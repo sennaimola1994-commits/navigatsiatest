@@ -44,6 +44,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import android.speech.tts.TextToSpeech
 import android.util.Log
 
 import org.maplibre.android.MapLibre
@@ -102,6 +103,10 @@ class MainActivity : Activity() {
     private var activeRouteDistanceKm = 0.0
     private var activeRouteDurationSeconds = 0.0
     private var activeRouteDestination = ""
+    private var activeRouteManeuvers: List<RouteManeuver> = emptyList()
+    private var lastAnnouncedManeuverIndex = -1
+    private var turnWarningTts: TextToSpeech? = null
+    private var turnWarningTtsReady = false
     private data class RouteManeuver(val instruction: String, val beginShapeIndex: Int)
     private data class RouteOption(
         val points: List<LatLng>, val distanceKm: Double, val durationSeconds: Double,
@@ -155,6 +160,11 @@ class MainActivity : Activity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        turnWarningTts = TextToSpeech(this) { status ->
+            turnWarningTtsReady = status == TextToSpeech.SUCCESS
+            if (turnWarningTtsReady) turnWarningTts?.language = Locale("ru", "RU")
+        }
+
         super.onCreate(savedInstanceState)
         MapLibre.getInstance(this)
         locationManager = getSystemService(LOCATION_SERVICE) as LocationManager
@@ -1145,6 +1155,8 @@ class MainActivity : Activity() {
         activeRoutePoints = option.points
         activeRouteDistanceKm = option.distanceKm
         activeRouteDurationSeconds = option.durationSeconds
+        activeRouteManeuvers = option.maneuvers
+        lastAnnouncedManeuverIndex = -1
     }
 
     private fun showRoutePreview(adr: Boolean) {
@@ -1349,6 +1361,7 @@ class MainActivity : Activity() {
         val destinationDistance = FloatArray(1)
         Location.distanceBetween(location.latitude, location.longitude, destination.latitude, destination.longitude, destinationDistance)
         checkOffRoute(location, nearestIndex, nearestDistance)
+        announceUpcomingTurn(nearestIndex)
         if (recoveryRouteActive && recoveryTargetPoint != null) {
             val recoveryDistance = FloatArray(1)
             Location.distanceBetween(location.latitude, location.longitude,
@@ -1384,6 +1397,29 @@ class MainActivity : Activity() {
             if (minutes >= 60) "${minutes / 60} ч ${minutes % 60} мин" else "$minutes мин"
         }
         navigationSummaryPanel?.findViewWithTag<TextView>("navigation_eta")?.text = eta
+    }
+
+    private fun announceUpcomingTurn(nearestIndex: Int) {
+        if (!navigationActive || !turnWarningTtsReady || activeRouteManeuvers.isEmpty()) return
+        val maneuver = activeRouteManeuvers.firstOrNull {
+            it.beginShapeIndex > nearestIndex && it.beginShapeIndex != lastAnnouncedManeuverIndex
+        } ?: return
+        var distanceMeters = 0.0
+        val endIndex = maneuver.beginShapeIndex.coerceAtMost(activeRoutePoints.lastIndex)
+        for (index in nearestIndex until endIndex) {
+            val a = activeRoutePoints[index]
+            val b = activeRoutePoints[index + 1]
+            val segment = FloatArray(1)
+            Location.distanceBetween(a.latitude, a.longitude, b.latitude, b.longitude, segment)
+            distanceMeters += segment[0]
+        }
+        if (distanceMeters <= 300.0) {
+            lastAnnouncedManeuverIndex = maneuver.beginShapeIndex
+            val cleanInstruction = maneuver.instruction.replace(Regex("\\s+"), " ").trim()
+            val message = if (cleanInstruction.isBlank()) "Через триста метров поворот."
+                else "Через триста метров " + cleanInstruction
+            turnWarningTts?.speak(message, TextToSpeech.QUEUE_ADD, null, "turn_" + maneuver.beginShapeIndex)
+        }
     }
 
     private fun checkOffRoute(location: Location, nearestIndex: Int, nearestDistance: Float) {
@@ -1469,6 +1505,8 @@ class MainActivity : Activity() {
                     if (!navigationActive) return@runOnUiThread
                     routeOptions = listOf(option)
                     selectedRouteIndex = 0
+                    activeRouteManeuvers = option.maneuvers
+                    lastAnnouncedManeuverIndex = -1
                     activeRoutePoints = option.points
                     activeRouteDistanceKm = option.distanceKm
                     activeRouteDurationSeconds = option.durationSeconds
@@ -1495,6 +1533,8 @@ class MainActivity : Activity() {
 
     private fun finishNavigation(arrived: Boolean = false) {
         navigationActive = false
+        activeRouteManeuvers = emptyList()
+        lastAnnouncedManeuverIndex = -1
         navigationArrivalSamples = 0
         navigationDestinationPoint = null
         recoveryTargetPoint = null
@@ -2604,6 +2644,10 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        turnWarningTts?.stop()
+        turnWarningTts?.shutdown()
+        turnWarningTts = null
+
         mapView.onDestroy()
         super.onDestroy()
     }
