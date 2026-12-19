@@ -9,6 +9,10 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.util.concurrent.Executors
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
@@ -21,6 +25,7 @@ import android.widget.Toast
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.MapView
 import org.json.JSONArray
 import org.json.JSONObject
@@ -37,6 +42,9 @@ class MainActivity : Activity() {
     private var selectedMapPoint: LatLng? = null
     private var mapPointMarker: TextView? = null
     private var mapPointMenu: LinearLayout? = null
+    private var routeSearchPanel: LinearLayout? = null
+    private var citySelectionMode = false
+    private val geocodingExecutor = Executors.newSingleThreadExecutor()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -165,7 +173,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(10), 0, 0)
         }
-        actions.addView(action("⌖", "Маршрут") { showComingSoon("Построение маршрута") }, weightParams())
+        actions.addView(action("⌖", "Маршрут") { showRouteSearch() }, weightParams())
         actions.addView(action("P", "Паркинг") { showComingSoon("Поиск парковок") }, weightParams())
         actions.addView(action("⛽", "Топливо") { showComingSoon("Поиск заправок") }, weightParams())
         actions.addView(action("☰", "Меню") { showComingSoon("Главное меню") }, weightParams())
@@ -216,7 +224,12 @@ class MainActivity : Activity() {
                 .build()
 
             map.addOnMapClickListener { point ->
-                showMapPointActions(point)
+                if (citySelectionMode) {
+                    citySelectionMode = false
+                    showMapPointActions(point)
+                } else {
+                    showMapPointActions(point)
+                }
                 true
             }
         }
@@ -319,6 +332,161 @@ class MainActivity : Activity() {
         mapPointMenu = panel
         panel.translationX = dp(260).toFloat()
         panel.animate().translationX(0f).setDuration(180).start()
+    }
+
+
+    // Поиск города или полного адреса. Для города сначала выбирается точка на карте.
+    private fun showRouteSearch() {
+        routeSearchPanel?.let { rootLayout.removeView(it) }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(Color.rgb(20, 22, 25), 18)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            elevation = dp(18).toFloat()
+        }
+        panel.addView(label("КУДА ЕДЕМ?", 12f, mutedColor, true))
+        val input = EditText(this).apply {
+            hint = "Город, улица и номер дома"
+            setSingleLine(true)
+            textSize = 16f
+            setTextColor(Color.WHITE)
+            setHintTextColor(mutedColor)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            background = rounded(Color.rgb(34, 38, 43), 12)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        val inputParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(52)
+        ).apply { topMargin = dp(10) }
+        panel.addView(input, inputParams)
+
+        val buttons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val cancel = TextView(this).apply {
+            text = "Закрыть"
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setTextColor(mutedColor)
+            setPadding(dp(12), dp(14), dp(12), dp(8))
+            setOnClickListener {
+                rootLayout.removeView(panel)
+                routeSearchPanel = null
+                citySelectionMode = false
+            }
+        }
+        val go = TextView(this).apply {
+            text = "Вперёд"
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = rounded(Color.rgb(48, 57, 67), 12)
+            setPadding(dp(22), dp(12), dp(22), dp(12))
+            setOnClickListener {
+                val query = input.text.toString().trim()
+                if (query.isBlank()) {
+                    input.error = "Введите город или адрес"
+                } else {
+                    text = "Поиск…"
+                    isEnabled = false
+                    geocodeDestination(query) {
+                        text = "Вперёд"
+                        isEnabled = true
+                    }
+                }
+            }
+        }
+        buttons.addView(cancel, LinearLayout.LayoutParams(0, dp(48), 1f))
+        buttons.addView(go, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, dp(48)
+        ))
+        panel.addView(buttons)
+        rootLayout.addView(panel, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP
+        ).apply { setMargins(dp(12), dp(12), dp(12), 0) })
+        routeSearchPanel = panel
+        input.requestFocus()
+    }
+
+    private fun geocodeDestination(query: String, onFinished: () -> Unit) {
+        geocodingExecutor.execute {
+            try {
+                val encoded = URLEncoder.encode("$query, Poland", "UTF-8")
+                val url = URL("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&addressdetails=1&countrycodes=pl&q=$encoded")
+                val connection = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 10000
+                    readTimeout = 12000
+                    setRequestProperty("User-Agent", "TruckersPolska/1.0 (Android navigation app)")
+                    setRequestProperty("Accept", "application/json")
+                }
+                val response = connection.inputStream.bufferedReader().use { it.readText() }
+                connection.disconnect()
+                val results = JSONArray(response)
+                if (results.length() == 0) {
+                    runOnUiThread {
+                        Toast.makeText(this, "Место не найдено. Уточните запрос.", Toast.LENGTH_LONG).show()
+                        onFinished()
+                    }
+                    return@execute
+                }
+                val result = results.getJSONObject(0)
+                val point = LatLng(result.getDouble("lat"), result.getDouble("lon"))
+                val type = result.optString("type").lowercase()
+                val isCity = type in setOf("city", "town", "village", "municipality", "hamlet")
+                val boundsArray = result.optJSONArray("boundingbox")
+                runOnUiThread {
+                    routeSearchPanel?.let { rootLayout.removeView(it) }
+                    routeSearchPanel = null
+                    if (isCity && boundsArray != null && boundsArray.length() >= 4) {
+                        try {
+                            val south = boundsArray.getString(0).toDouble()
+                            val north = boundsArray.getString(1).toDouble()
+                            val west = boundsArray.getString(2).toDouble()
+                            val east = boundsArray.getString(3).toDouble()
+                            val bounds = LatLngBounds.Builder()
+                                .include(LatLng(south, west))
+                                .include(LatLng(north, east))
+                                .build()
+                            citySelectionMode = true
+                            mapView.getMapAsync { map ->
+                                map.animateCamera(
+                                    org.maplibre.android.camera.CameraUpdateFactory.newLatLngBounds(
+                                        bounds, dp(48)
+                                    ), 650
+                                )
+                            }
+                            Toast.makeText(this, "Город показан целиком. Коснитесь карты, чтобы выбрать точку назначения.", Toast.LENGTH_LONG).show()
+                        } catch (_: Exception) {
+                            citySelectionMode = true
+                            mapView.getMapAsync { map ->
+                                map.animateCamera(
+                                    org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(point, 11.5)
+                                )
+                            }
+                            Toast.makeText(this, "Выберите точку назначения на карте.", Toast.LENGTH_LONG).show()
+                        }
+                    } else {
+                        citySelectionMode = false
+                        mapView.getMapAsync { map ->
+                            map.animateCamera(
+                                org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(point, 16.0)
+                            )
+                            showMapPointActions(point)
+                        }
+                    }
+                    onFinished()
+                }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this, "Не удалось выполнить поиск. Проверьте подключение к интернету.", Toast.LENGTH_LONG).show()
+                    onFinished()
+                }
+            }
+        }
     }
 
     private fun showSaveFavoriteDialog(point: LatLng) {
