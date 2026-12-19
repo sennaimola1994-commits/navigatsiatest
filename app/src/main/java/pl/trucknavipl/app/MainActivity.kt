@@ -1081,10 +1081,21 @@ class MainActivity : Activity() {
                     .color(Color.rgb(58, 145, 255)).width(dp(7).toFloat()))
                 routePreviewPolylines.add(activeRoutePolyline!!)
                 try {
+                    // Fit the complete route corridor, including origin and destination.
+                    // Defer until the map viewport has its final measured dimensions.
                     val bounds = org.maplibre.android.geometry.LatLngBounds.Builder().apply {
                         routeOptions.forEach { option -> option.points.forEach { include(it) } }
+                        selected.points.firstOrNull()?.let { include(it) }
+                        selected.points.lastOrNull()?.let { include(it) }
                     }.build()
-                    map.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, dp(76)))
+                    mapView.post {
+                        try {
+                            val padding = dp(88)
+                            map.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, padding))
+                        } catch (_: Exception) {
+                            map.animateCamera(CameraUpdateFactory.newLatLngZoom(selected.points.last(), 6.0))
+                        }
+                    }
                 } catch (_: Exception) {
                     map.animateCamera(CameraUpdateFactory.newLatLngZoom(selected.points.last(), 12.0))
                 }
