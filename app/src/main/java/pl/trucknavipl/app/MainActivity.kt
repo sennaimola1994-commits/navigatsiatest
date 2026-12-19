@@ -102,6 +102,7 @@ class MainActivity : Activity() {
     private var routePreviewHeader: View? = null
     private var navigationGuidancePanel: View? = null
     private var navigationSummaryPanel: View? = null
+    private var mapPointActionsPanel: LinearLayout? = null
     private var turnInfoPanel: LinearLayout? = null
     private var speedLimitBadge: LinearLayout? = null
     private var dashboardMetricsContainer: LinearLayout? = null
@@ -397,8 +398,7 @@ class MainActivity : Activity() {
                 }
             }
         }
-        // GPS details are available from the configurable bottom metrics, not as a top overlay.
-        locationInfo?.visibility = View.GONE
+        // GPS details are available from the configurable bottom metrics, not as a top overlay.        locationInfo?.visibility = View.GONE
 
         // Floating map recenter control, styled as a cockpit control.
         val recenter = TextView(this).apply {
@@ -523,17 +523,64 @@ class MainActivity : Activity() {
     }
 
     private fun showMapPointActions(point: LatLng) {
+        mapPointActionsPanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
         val coords = String.format(Locale.US, "%.5f, %.5f", point.latitude, point.longitude)
-        AlertDialog.Builder(this)
-            .setTitle("Точка на карте")
-            .setMessage(coords)
-            .setItems(arrayOf("Навигация до точки", "Промежуточный пункт", "Сохранить место")) { _, which ->
-                when (which) {
-                    0 -> calculateTruckRoute(point, "Выбранная точка")
-                    1 -> addIntermediateMapPoint(point)
-                    2 -> saveMapPoint(point)
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.rgb(38, 42, 49), Color.rgb(19, 22, 27))).apply {
+                cornerRadius = dp(15).toFloat()
+                setStroke(dp(1), Color.rgb(78, 86, 96))
+            }
+            setPadding(dp(5), dp(4), dp(5), dp(4))
+            elevation = dp(16).toFloat()
+        }
+        fun action(title: String, symbol: String, onClick: () -> Unit): LinearLayout =
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(2), dp(2), dp(2), dp(2))
+                isClickable = true
+                isFocusable = true
+                background = rounded(Color.TRANSPARENT, 10)
+                addView(TextView(this@MainActivity).apply {
+                    text = symbol
+                    textSize = 17f
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.rgb(220, 229, 238))
+                })
+                addView(TextView(this@MainActivity).apply {
+                    text = title
+                    textSize = 9f
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    setTextColor(Color.rgb(238, 240, 243))
+                    typeface = Typeface.DEFAULT_BOLD
+                })
+                setOnClickListener {
+                    mapPointActionsPanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
+                    mapPointActionsPanel = null
+                    onClick()
                 }
-            }.show()
+            }
+        panel.addView(action("Промежуточная", "⊕") { addIntermediateMapPoint(point) },
+            LinearLayout.LayoutParams(0, dp(48), 1f))
+        panel.addView(View(this).apply { setBackgroundColor(Color.rgb(67, 73, 82)) },
+            LinearLayout.LayoutParams(dp(1), dp(30)))
+        panel.addView(action("Сохранить", "☆") { saveMapPoint(point) },
+            LinearLayout.LayoutParams(0, dp(48), 1f))
+        panel.addView(View(this).apply { setBackgroundColor(Color.rgb(67, 73, 82)) },
+            LinearLayout.LayoutParams(dp(1), dp(30)))
+        panel.addView(action("Координаты", "⧉") {
+            val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("Координаты Truckers Polska", coords))
+            toast("Координаты скопированы: $coords")
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        mapPointActionsPanel = panel
+        homeContent.addView(panel, FrameLayout.LayoutParams(-1, dp(58), Gravity.BOTTOM).apply {
+            setMargins(dp(7), 0, dp(7), dp(62))
+        })
     }
 
     private fun addIntermediateMapPoint(point: LatLng) {
@@ -797,8 +844,7 @@ class MainActivity : Activity() {
             try {
                 val query = URLEncoder.encode("$cityName, Polska", "UTF-8")
                 val url = "https://nominatim.openstreetmap.org/search?q=$query&format=jsonv2&addressdetails=1&limit=8&countrycodes=pl"
-                val results = JSONArray(requestGeocoderJson(url, "TruckersPolska/1.0 (Android city selection)"))
-                var chosen: JSONObject? = null
+                val results = JSONArray(requestGeocoderJson(url, "TruckersPolska/1.0 (Android city selection)"))                var chosen: JSONObject? = null
                 for (i in 0 until results.length()) {
                     val item = results.optJSONObject(i) ?: continue
                     val address = item.optJSONObject("address") ?: JSONObject()
@@ -1197,8 +1243,7 @@ class MainActivity : Activity() {
             var shift = 0; var result = 0; var b: Int
             do { if (i >= encoded.length) throw IllegalArgumentException("Повреждён маршрут")
                 b = encoded[i++].code - 63; result = result or ((b and 31) shl shift); shift += 5
-            } while (b >= 32)
-            lat += if ((result and 1) != 0) (result shr 1).inv() else result shr 1
+            } while (b >= 32)            lat += if ((result and 1) != 0) (result shr 1).inv() else result shr 1
             shift = 0; result = 0
             do { if (i >= encoded.length) throw IllegalArgumentException("Повреждён маршрут")
                 b = encoded[i++].code - 63; result = result or ((b and 31) shl shift); shift += 5
@@ -1597,8 +1642,7 @@ class MainActivity : Activity() {
             .put(JSONObject().put("lat", destination.latitude).put("lon", destination.longitude)))
             .put("costing", "truck")
             .put("costing_options", JSONObject().put("truck", JSONObject()
-                .put("height", height).put("width", width)
-                .put("length", profileNumber("truck_total_length", 16.5))
+                .put("height", height).put("width", width)                .put("length", profileNumber("truck_total_length", 16.5))
                 .put("weight", mass).put("axle_load", profileNumber("truck_axle_load", 9.0))
                 .put("axle_count", profileNumber("truck_axle_count", 5.0).toInt())
                 .put("hazmat", adr).put("use_truck_route", 0.8)))
@@ -1997,8 +2041,7 @@ class MainActivity : Activity() {
         } else {
             locationInfo?.text = "GPS  •  НУЖНО РАЗРЕШЕНИЕ"
             requestPermissions(
-                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
-                locationPermissionRequest
+                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),                locationPermissionRequest
             )
         }
     }
@@ -2397,8 +2440,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("Нижняя панель")
             .setMessage("Выберите показатели, которые хотите видеть на карте.")
-            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
-                if (isChecked) selected.add(options[which].first)
+            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->                if (isChecked) selected.add(options[which].first)
                 else selected.remove(options[which].first)
             }
             .setNegativeButton("Отмена", null)
@@ -2797,8 +2839,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         turnWarningTts?.stop()
-        turnWarningTts?.shutdown()
-        turnWarningTts = null
+        turnWarningTts?.shutdown()        turnWarningTts = null
 
         mapView.onDestroy()
         super.onDestroy()
