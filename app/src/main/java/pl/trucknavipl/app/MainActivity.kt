@@ -320,10 +320,8 @@ class MainActivity : Activity() {
                 }
             }
         }
-        homeContent.addView(locationInfo, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP or Gravity.END
-        ).apply { setMargins(0, dp(112), dp(10), 0) })
+        // GPS details are available from the configurable bottom metrics, not as a top overlay.
+        locationInfo?.visibility = View.GONE
 
         // Floating map recenter control, styled as a cockpit control.
         val recenter = TextView(this).apply {
@@ -1832,8 +1830,10 @@ class MainActivity : Activity() {
     private fun renderDashboardMetrics() {
         val container = dashboardMetricsContainer ?: return
         container.removeAllViews()
+        val liveSpeed = lastKnownLocation?.takeIf { it.hasSpeed() }
+            ?.let { (it.speed * 3.6f).toInt().toString() } ?: "--"
         val values = mapOf(
-            "speed" to ("--" to "км/ч"),
+            "speed" to (liveSpeed to "км/ч"),
             "limit" to ("--" to "лимит"),
             "distance" to ("--" to "км осталось"),
             "duration" to ("--:--" to "в пути"),
@@ -1855,6 +1855,20 @@ class MainActivity : Activity() {
                 setPadding(0, dp(1), 0, 0)
             })
             chip.contentDescription = options[key] ?: item.second
+            if (key == "coordinates") {
+                chip.isClickable = true
+                chip.setOnClickListener {
+                    val location = lastKnownLocation
+                    if (location == null) {
+                        Toast.makeText(this, "Координаты пока недоступны", Toast.LENGTH_SHORT).show()
+                    } else {
+                        val coordinates = String.format(Locale.US, "%.5f, %.5f", location.latitude, location.longitude)
+                        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("Координаты Truckers Polska", coordinates))
+                        Toast.makeText(this, "Координаты скопированы", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
             container.addView(chip, LinearLayout.LayoutParams(-2, dp(39)).apply {
                 rightMargin = dp(5)
             })
