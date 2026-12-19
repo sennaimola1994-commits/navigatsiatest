@@ -1129,7 +1129,7 @@ class MainActivity : Activity() {
                 routePreviewPolylines.add(activeRoutePolyline!!)
                 try {
                     val bounds = org.maplibre.android.geometry.LatLngBounds.Builder().apply {
-                        selected.points.forEach { include(it) }
+                        routeOptions.forEach { option -> option.points.forEach { include(it) } }
                     }.build()
                     map.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, dp(76)))
                 } catch (_: Exception) {
