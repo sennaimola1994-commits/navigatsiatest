@@ -1969,10 +1969,11 @@ class MainActivity : Activity() {
     private fun showMainMenu() {
         val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         val tablet = resources.configuration.smallestScreenWidthDp >= 600
+        val horizontal = if (tablet) 34 else 22
         val menuRoot = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(backgroundColor)
-            setPadding(dp(if (tablet) 30 else 22), dp(28), dp(if (tablet) 30 else 22), dp(18))
+            setBackgroundColor(Color.rgb(13, 14, 17))
+            setPadding(dp(horizontal), dp(28), dp(horizontal), dp(18))
             fitsSystemWindows = true
         }
 
@@ -1982,19 +1983,20 @@ class MainActivity : Activity() {
         }
         val heading = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         }
         heading.addView(TextView(this).apply {
             text = "TRUCKERS POLSKA"
-            textSize = 11f
-            letterSpacing = 0.16f
-            setTextColor(accentColor)
+            textSize = 10f
+            letterSpacing = 0.22f
+            setTextColor(Color.rgb(150, 153, 159))
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         })
         heading.addView(TextView(this).apply {
-            text = "Меню"
-            textSize = 30f
-            setTextColor(white)
+            text = "Меню водителя"
+            textSize = 29f
+            letterSpacing = -0.025f
+            setTextColor(Color.rgb(248, 248, 246))
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
             setPadding(0, dp(5), 0, 0)
         })
@@ -2002,9 +2004,13 @@ class MainActivity : Activity() {
         header.addView(TextView(this).apply {
             text = "×"
             textSize = 27f
-            setTextColor(mutedColor)
+            setTextColor(Color.rgb(225, 226, 228))
             gravity = Gravity.CENTER
-            background = rounded(panel2, 14)
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(31, 33, 38))
+                cornerRadius = dp(15).toFloat()
+                setStroke(dp(1), Color.rgb(61, 64, 70))
+            }
             isClickable = true
             isFocusable = true
             contentDescription = "Закрыть меню"
@@ -2013,61 +2019,47 @@ class MainActivity : Activity() {
         menuRoot.addView(header)
 
         menuRoot.addView(TextView(this).apply {
-            text = "Навигация и инструменты водителя"
-            textSize = 13f
-            setTextColor(mutedColor)
-            setPadding(0, dp(7), 0, dp(22))
-        })
-
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        val createRoute = TextView(this).apply {
-            text = "➤     Создать маршрут                         ›"
-            textSize = 16f
+            text = "НАВИГАЦИЯ И ИНСТРУМЕНТЫ"
+            textSize = 10f
+            letterSpacing = 0.15f
+            setTextColor(Color.rgb(133, 136, 143))
+            setPadding(0, dp(25), 0, dp(13))
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(20), 0, dp(18), 0)
-            background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.rgb(77, 81, 88), Color.rgb(105, 109, 116))
-            ).apply { cornerRadius = dp(17).toFloat() }
-            isClickable = true
-            isFocusable = true
-            contentDescription = "Создать маршрут"
-            setOnClickListener { dialog.dismiss(); showRouteMenu() }
-        }
-        content.addView(createRoute, LinearLayout.LayoutParams(-1, dp(66)).apply {
-            bottomMargin = dp(13)
         })
 
-        val truckProfileTile = menuTile("🚛", "Профиль грузовика", "Масса, габариты, тип груза и ADR") {
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val routeCard = menuTile("route", "Маршрут", "Поиск адреса, координат и построение пути") {
             dialog.dismiss()
-            showTruckProfile()
+            showRouteMenu()
         }
-        content.addView(truckProfileTile, LinearLayout.LayoutParams(-1, dp(76)).apply {
-            bottomMargin = dp(13)
-        })
+        routeCard.background = GradientDrawable().apply {
+            setColor(Color.rgb(35, 37, 42))
+            cornerRadius = dp(18).toFloat()
+            setStroke(dp(1), Color.rgb(91, 94, 101))
+        }
+        content.addView(routeCard, LinearLayout.LayoutParams(-1, dp(84)).apply { bottomMargin = dp(11) })
 
-        val items = listOf(
-            Triple("⌕", "База предприятий", "Адреса, въезды и отзывы водителей"),
-            Triple("☆", "Избранное", "Сохранённые места и маршруты"),
-            Triple("⚙", "Настройки", "Параметры приложения и навигации"),
-            Triple("ⓘ", "О приложении", "Информация о Truckers Polska")
+        val entries = listOf(
+            Triple("dashboard", "Настройка окна навигации", "Вид карты, панели и показатели"),
+            Triple("truck", "Профиль грузовика", "Масса, габариты, тип груза и ADR"),
+            Triple("database", "База предприятий", "Адреса, въезды и заметки водителей"),
+            Triple("star", "Избранное", "Сохранённые места и маршруты"),
+            Triple("settings", "Настройки приложения", "Язык и звуковые уведомления"),
+            Triple("info", "О приложении", "Информация о Truckers Polska")
         )
-        items.forEach { item ->
-            val tile = menuTile(item.first, item.second, item.third) {
+        entries.forEach { entry ->
+            val tile = menuTile(entry.first, entry.second, entry.third) {
                 dialog.dismiss()
-                when (item.second) {
+                when (entry.second) {
+                    "Настройка окна навигации" -> showDashboardSettings()
+                    "Профиль грузовика" -> showTruckProfile()
                     "База предприятий" -> showDirectory(fromMainMenu = true)
-                    "Настройки" -> showSettingsDialog()
-                    else -> showComingSoon(item.second)
+                    "Избранное" -> showComingSoon("Избранное")
+                    "Настройки приложения" -> showSettingsDialog()
+                    else -> showComingSoon("О приложении")
                 }
             }
-            content.addView(tile, LinearLayout.LayoutParams(-1, dp(76)).apply {
-                bottomMargin = dp(9)
-            })
+            content.addView(tile, LinearLayout.LayoutParams(-1, dp(76)).apply { bottomMargin = dp(9) })
         }
 
         val scroll = ScrollView(this).apply {
@@ -2077,24 +2069,22 @@ class MainActivity : Activity() {
         }
         menuRoot.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        // Keep a clear, persistent way back to the live map at the bottom of the menu.
         menuRoot.addView(primary("Вернуться к карте") { dialog.dismiss() },
             LinearLayout.LayoutParams(-1, dp(54)).apply { topMargin = dp(12) })
-
-        menuRoot.addView(View(this).apply { setBackgroundColor(stroke) },
+        menuRoot.addView(View(this).apply { setBackgroundColor(Color.rgb(48, 50, 56)) },
             LinearLayout.LayoutParams(-1, dp(1)).apply {
-                topMargin = dp(12)
+                topMargin = dp(13)
                 bottomMargin = dp(10)
             })
         menuRoot.addView(TextView(this).apply {
             text = "TRUCKERS POLSKA  •  RAZEM NA TRASIE"
-            textSize = 10f
-            letterSpacing = 0.12f
-            setTextColor(Color.rgb(139, 142, 148))
+            textSize = 9f
+            letterSpacing = 0.14f
+            setTextColor(Color.rgb(116, 119, 125))
             gravity = Gravity.CENTER
-        }, LinearLayout.LayoutParams(-1, dp(32)))
+        }, LinearLayout.LayoutParams(-1, dp(28)))
         menuRoot.addView(secondary("Выйти из приложения") { dialog.dismiss(); confirmExitApplication() },
-            LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(8) })
+            LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(7) })
 
         dialog.setContentView(menuRoot)
         dialog.setCancelable(true)
@@ -2106,8 +2096,8 @@ class MainActivity : Activity() {
                 android.view.WindowManager.LayoutParams.MATCH_PARENT,
                 android.view.WindowManager.LayoutParams.MATCH_PARENT
             )
-            statusBarColor = backgroundColor
-            navigationBarColor = backgroundColor
+            statusBarColor = Color.rgb(13, 14, 17)
+            navigationBarColor = Color.rgb(13, 14, 17)
             decorView.systemUiVisibility = 0
         }
     }
@@ -2133,7 +2123,7 @@ class MainActivity : Activity() {
     }
 
     private fun menuTile(
-        symbol: String,
+        iconName: String,
         title: String,
         subtitle: String,
         onClick: () -> Unit
@@ -2141,58 +2131,131 @@ class MainActivity : Activity() {
         val tile = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(15), dp(9), dp(15), dp(9))
+            setPadding(dp(14), dp(9), dp(14), dp(9))
             background = GradientDrawable().apply {
-                setColor(panelColor)
-                cornerRadius = dp(15).toFloat()
-                setStroke(dp(1), stroke)
+                setColor(Color.rgb(25, 27, 31))
+                cornerRadius = dp(17).toFloat()
+                setStroke(dp(1), Color.rgb(49, 52, 58))
             }
             isClickable = true
             isFocusable = true
             contentDescription = "$title. $subtitle"
             setOnClickListener { onClick() }
         }
-
-        val iconBadge = TextView(this).apply {
-            text = symbol
-            textSize = 23f
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            setTextColor(accentColor)
-            gravity = Gravity.CENTER
+        val iconFrame = FrameLayout(this).apply {
             background = GradientDrawable().apply {
-                setColor(Color.rgb(55, 58, 64))
-                cornerRadius = dp(12).toFloat()
+                setColor(Color.rgb(37, 39, 44))
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), Color.rgb(60, 63, 69))
             }
+            addView(menuLineIcon(iconName), FrameLayout.LayoutParams(dp(31), dp(31), Gravity.CENTER))
         }
-        tile.addView(iconBadge, LinearLayout.LayoutParams(dp(48), dp(48)))
+        tile.addView(iconFrame, LinearLayout.LayoutParams(dp(52), dp(52)))
 
         val textBlock = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(13), 0, dp(7), 0)
+            setPadding(dp(14), 0, dp(7), 0)
         }
         textBlock.addView(TextView(this).apply {
             text = title
             textSize = 15f
+            letterSpacing = -0.01f
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            setTextColor(white)
+            setTextColor(Color.rgb(246, 246, 244))
             maxLines = 1
         })
         textBlock.addView(TextView(this).apply {
             text = subtitle
             textSize = 11f
-            setTextColor(mutedColor)
+            letterSpacing = 0.01f
+            setTextColor(Color.rgb(151, 154, 160))
             maxLines = 2
-            setPadding(0, dp(3), 0, 0)
+            setPadding(0, dp(4), 0, 0)
         })
         tile.addView(textBlock, LinearLayout.LayoutParams(0, -1, 1f))
         tile.addView(TextView(this).apply {
             text = "›"
-            textSize = 25f
-            setTextColor(Color.rgb(190, 192, 196))
+            textSize = 24f
+            setTextColor(Color.rgb(177, 180, 185))
             gravity = Gravity.CENTER
         }, LinearLayout.LayoutParams(dp(20), dp(46)))
         return tile
+    }
+
+    private fun menuLineIcon(kind: String): View {
+        return object : View(this) {
+            private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(239, 240, 241)
+                style = Paint.Style.STROKE
+                strokeWidth = dp(1.8).toFloat()
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+            }
+            private val path = Path()
+            override fun onDraw(canvas: Canvas) {
+                super.onDraw(canvas)
+                val sx = width / 48f
+                val sy = height / 48f
+                canvas.save()
+                canvas.scale(sx, sy)
+                fun line(x1: Float, y1: Float, x2: Float, y2: Float) = canvas.drawLine(x1, y1, x2, y2, p)
+                fun circle(x: Float, y: Float, r: Float) = canvas.drawCircle(x, y, r, p)
+                fun rect(l: Float, t: Float, r: Float, b: Float, radius: Float) =
+                    canvas.drawRoundRect(l, t, r, b, radius, radius, p)
+                when (kind) {
+                    "route" -> {
+                        circle(12f, 35f, 4f); circle(36f, 13f, 4f)
+                        path.reset(); path.moveTo(15f, 32f); path.cubicTo(19f, 23f, 27f, 27f, 33f, 16f)
+                        canvas.drawPath(path, p)
+                        line(24f, 23f, 31f, 23f); line(28f, 20f, 31f, 23f); line(28f, 26f, 31f, 23f)
+                    }
+                    "dashboard" -> {
+                        line(9f, 13f, 39f, 13f); line(9f, 24f, 39f, 24f); line(9f, 35f, 39f, 35f)
+                        circle(19f, 13f, 3f); circle(31f, 24f, 3f); circle(16f, 35f, 3f)
+                    }
+                    "truck" -> {
+                        rect(5f, 15f, 29f, 33f, 3f)
+                        path.reset(); path.moveTo(29f, 21f); path.lineTo(36f, 21f); path.lineTo(43f, 28f); path.lineTo(43f, 33f); path.lineTo(29f, 33f)
+                        canvas.drawPath(path, p)
+                        circle(14f, 35f, 3.5f); circle(36f, 35f, 3.5f)
+                        line(34f, 23f, 34f, 28f); line(34f, 28f, 41f, 28f)
+                    }
+                    "database" -> {
+                        path.reset(); path.moveTo(7f, 19f); path.lineTo(24f, 8f); path.lineTo(41f, 19f); path.lineTo(7f, 19f)
+                        canvas.drawPath(path, p)
+                        line(10f, 20f, 10f, 38f); line(38f, 20f, 38f, 38f); line(7f, 39f, 41f, 39f)
+                        line(17f, 22f, 17f, 35f); line(24f, 22f, 24f, 35f); line(31f, 22f, 31f, 35f)
+                    }
+                    "star" -> {
+                        path.reset()
+                        for (i in 0 until 10) {
+                            val angle = Math.PI * i / 5.0 - Math.PI / 2.0
+                            val radius = if (i % 2 == 0) 17.0 else 7.5
+                            val x = (24.0 + kotlin.math.cos(angle) * radius).toFloat()
+                            val y = (24.0 + kotlin.math.sin(angle) * radius).toFloat()
+                            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                        }
+                        path.close(); canvas.drawPath(path, p)
+                    }
+                    "settings" -> {
+                        circle(24f, 24f, 7f); circle(24f, 24f, 16f)
+                        for (i in 0 until 8) {
+                            val angle = Math.PI * i / 4.0
+                            val x1 = (24.0 + kotlin.math.cos(angle) * 17.5).toFloat()
+                            val y1 = (24.0 + kotlin.math.sin(angle) * 17.5).toFloat()
+                            val x2 = (24.0 + kotlin.math.cos(angle) * 21.0).toFloat()
+                            val y2 = (24.0 + kotlin.math.sin(angle) * 21.0).toFloat()
+                            line(x1, y1, x2, y2)
+                        }
+                    }
+                    else -> {
+                        circle(24f, 24f, 17f); line(24f, 21f, 24f, 33f); circle(24f, 15f, 1f)
+                    }
+                }
+                canvas.restore()
+            }
+        }
     }
 
     private fun lane(arrow: String, caption: String): View {
