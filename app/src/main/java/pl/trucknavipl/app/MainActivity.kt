@@ -321,7 +321,12 @@ class MainActivity : Activity() {
                 } else toast("Активного маршрута нет")
             }
         }
-        bottomPanel.addView(resetButton, LinearLayout.LayoutParams(dp(27), dp(27)).apply { leftMargin = dp(3) })
+        // The cancel-route control exists only while a route is previewed or active.
+        if (navigationActive || activeRoutePoints.size >= 2 || routeOptions.isNotEmpty()) {
+            bottomPanel.addView(resetButton, LinearLayout.LayoutParams(dp(27), dp(27)).apply {
+                leftMargin = dp(3)
+            })
+        }
         bottomPanel.addView(menuButton, LinearLayout.LayoutParams(dp(34), dp(34)).apply { leftMargin = dp(4) })
         navigationSummaryPanel = bottomPanel
         homeContent.addView(bottomPanel, FrameLayout.LayoutParams(
