@@ -196,98 +196,110 @@ class MainActivity : Activity() {
             FrameLayout.LayoutParams(dp(64), dp(64), Gravity.CENTER)
         )
 
-        // Map-first cockpit: no top header or status strip. Keep the map unobstructed.
+        // Reference-inspired truck cockpit dock: search, five service shortcuts and route footer.
         val wideLayout = resources.configuration.orientation ==
             android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
             resources.configuration.smallestScreenWidthDp >= 600
 
         val bottomPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(Color.rgb(20, 22, 26), 17)
-            setPadding(dp(9), dp(7), dp(9), dp(7))
-            elevation = dp(10).toFloat()
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.rgb(20, 34, 49), Color.rgb(10, 21, 33))).apply {
+                cornerRadius = dp(19).toFloat()
+                setStroke(dp(1), Color.rgb(65, 91, 112))
+            }
+            setPadding(dp(10), dp(9), dp(10), dp(9))
+            elevation = dp(12).toFloat()
         }
 
-        val dockTop = LinearLayout(this).apply {
+        val searchRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-        }
-        dashboardMetricsContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val metricsScroll = android.widget.HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            overScrollMode = View.OVER_SCROLL_NEVER
-            addView(dashboardMetricsContainer)
-        }
-        dockTop.addView(metricsScroll, LinearLayout.LayoutParams(0, dp(43), 1f))
-
-        val configureMetrics = TextView(this).apply {
-            text = "＋"
-            textSize = 21f
-            gravity = Gravity.CENTER
-            setTextColor(white)
-            background = rounded(Color.rgb(43, 46, 52), 11)
-            contentDescription = "Настроить нижнюю панель"
+            background = rounded(Color.rgb(37, 54, 70), 13)
+            setPadding(dp(11), 0, dp(9), 0)
             isClickable = true
             isFocusable = true
-            setOnClickListener { showDashboardSettings() }
+            contentDescription = "Поиск адреса, стоянки или терминала"
+            setOnClickListener { showRouteMenu() }
         }
-        dockTop.addView(configureMetrics, LinearLayout.LayoutParams(dp(38), dp(38)).apply {
-            leftMargin = dp(5)
-        })
-        bottomPanel.addView(dockTop)
+        searchRow.addView(TextView(this).apply {
+            text = "⌕"; textSize = 25f; setTextColor(Color.rgb(194, 215, 230)); gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(dp(31), dp(43)))
+        searchRow.addView(TextView(this).apply {
+            text = "Поиск адреса, стоянки, терминала..."; textSize = 12f
+            setTextColor(Color.rgb(204, 216, 226)); gravity = Gravity.CENTER_VERTICAL
+        }, LinearLayout.LayoutParams(0, dp(43), 1f))
+        searchRow.addView(TextView(this).apply {
+            text = "⌖"; textSize = 20f; setTextColor(Color.rgb(194, 215, 230)); gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(dp(29), dp(43)))
+        bottomPanel.addView(searchRow)
 
-        val dockDivider = View(this).apply {
-            setBackgroundColor(Color.rgb(61, 64, 71))
+        val services = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            setPadding(0, dp(9), 0, dp(8))
         }
-        bottomPanel.addView(dockDivider, LinearLayout.LayoutParams(-1, dp(1)).apply {
-            topMargin = dp(5)
-            bottomMargin = dp(5)
-        })
-
-        val actionRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val dashboardActions = listOf(
-            Triple("⌕", "Маршрут", { showRouteMenu() }),
-            Triple("◎", "Моё положение", {
-                mapView.getMapAsync { map ->
-                    val location = lastKnownLocation ?: latestNavigationFix
-                    if (location != null) {
-                        navigationFollowEnabled = true
-                        map.animateCamera(CameraUpdateFactory.newCameraPosition(
-                            CameraPosition.Builder()
-                                .target(LatLng(location.latitude, location.longitude))
-                                .zoom(17.0).bearing(lastHeading.toDouble()).tilt(45.0).build()
-                        ))
-                    }
-                }
-            }),
-            Triple("☰", "Меню", { showMainMenu() })
+        data class DockService(val glyph: String, val caption: String, val action: () -> Unit)
+        val serviceItems = listOf(
+            DockService("P", "Стоянки") { showRouteMenu() },
+            DockService("⛽", "Топливо") { showRouteMenu() },
+            DockService("⚖", "Вес / платные") { showRouteMenu() },
+            DockService("◷", "Тахограф") {
+                AlertDialog.Builder(this).setTitle("Тахограф")
+                    .setMessage("Раздел контроля времени вождения и отдыха будет подключён к данным тахографа.")
+                    .setPositiveButton("ОК", null).show()
+            },
+            DockService("⚙", "Настройки") { showMainMenu() }
         )
-        dashboardActions.forEach { item ->
-            val control = TextView(this).apply {
-                text = item.first
-                textSize = 22f
-                gravity = Gravity.CENTER
-                setTextColor(white)
-                background = rounded(Color.rgb(37, 40, 46), 10)
-                contentDescription = item.second
-                isClickable = true
-                isFocusable = true
-                setOnClickListener { item.third() }
+        serviceItems.forEach { item ->
+            val cell = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                isClickable = true; isFocusable = true; contentDescription = item.caption
+                setOnClickListener { item.action() }
             }
-            actionRow.addView(control, LinearLayout.LayoutParams(0, dp(37), 1f).apply {
-                setMargins(dp(3), 0, dp(3), 0)
-            })
+            cell.addView(TextView(this).apply {
+                text = item.glyph; textSize = if (item.glyph == "⛽") 24f else 23f
+                gravity = Gravity.CENTER
+                setTextColor(if (item.glyph == "P") Color.rgb(112, 205, 255) else Color.rgb(211, 224, 235))
+                background = rounded(Color.rgb(39, 61, 79), 12); elevation = dp(2).toFloat()
+            }, LinearLayout.LayoutParams(dp(42), dp(42)))
+            cell.addView(TextView(this).apply {
+                text = item.caption; textSize = 8.5f; setTextColor(Color.rgb(205, 216, 225))
+                gravity = Gravity.CENTER; maxLines = 1
+            }, LinearLayout.LayoutParams(-1, dp(23)))
+            services.addView(cell, LinearLayout.LayoutParams(0, dp(68), 1f))
         }
-        bottomPanel.addView(actionRow)
+        bottomPanel.addView(services)
+
+        val footer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            background = rounded(Color.rgb(31, 49, 65), 14)
+            setPadding(dp(10), dp(7), dp(7), dp(7))
+        }
+        val footerInfo = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL }
+        footerInfo.addView(TextView(this).apply {
+            text = if (navigationActive && activeRouteDistanceKm > 0) "МАРШРУТ АКТИВЕН · " + String.format(Locale.getDefault(), "%.0f км", activeRouteDistanceKm) else "МАРШРУТ НЕ НАЧАТ"
+            textSize = 10f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.rgb(238, 243, 248))
+        })
+        footerInfo.addView(TextView(this).apply {
+            text = if (activeRouteDestination.isNotBlank()) activeRouteDestination else "Выберите пункт назначения"
+            textSize = 9f; setTextColor(Color.rgb(177, 197, 212)); maxLines = 1
+        })
+        footer.addView(footerInfo, LinearLayout.LayoutParams(0, dp(40), 1f))
+        footer.addView(TextView(this).apply {
+            text = if (navigationActive) "К МАРШРУТУ  ›" else "ПОЕХАЛИ  ›"
+            textSize = 11f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.rgb(31, 158, 194), Color.rgb(22, 126, 166))).apply {
+                cornerRadius = dp(10).toFloat(); setStroke(dp(1), Color.rgb(80, 207, 230))
+            }
+            isClickable = true; isFocusable = true
+            setOnClickListener { showRouteMenu() }
+        }, LinearLayout.LayoutParams(dp(126), dp(40)).apply { leftMargin = dp(7) })
+        bottomPanel.addView(footer)
 
         homeContent.addView(bottomPanel, FrameLayout.LayoutParams(
-            if (wideLayout) dp(330) else FrameLayout.LayoutParams.MATCH_PARENT,
+            if (wideLayout) dp(390) else FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.WRAP_CONTENT,
             if (wideLayout) Gravity.END or Gravity.BOTTOM else Gravity.BOTTOM
         ).apply {
