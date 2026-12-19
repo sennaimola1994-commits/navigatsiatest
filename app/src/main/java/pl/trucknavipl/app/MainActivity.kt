@@ -247,6 +247,30 @@ class MainActivity : Activity() {
             isClickable = true; isFocusable = true
             setOnClickListener { showMainMenu() }
         }
+        val resetButton = TextView(this).apply {
+            text = "×"; textSize = 22f; gravity = Gravity.CENTER
+            setTextColor(Color.rgb(226, 229, 234))
+            background = rounded(Color.rgb(42, 46, 54), 13)
+            contentDescription = "Отменить маршрут"
+            isClickable = true; isFocusable = true
+            setOnClickListener {
+                if (navigationActive || activeRoutePoints.isNotEmpty()) {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setMessage("Отменить текущий маршрут?")
+                        .setNegativeButton("Нет", null)
+                        .setPositiveButton("Отменить") { _, _ ->
+                            if (navigationActive) finishNavigation() else {
+                                clearRoutePreview()
+                                activeRoutePoints = emptyList()
+                                activeRouteDestination = ""
+                                routeOptions = emptyList()
+                                showHome()
+                            }
+                        }.show()
+                } else toast("Активного маршрута нет")
+            }
+        }
+        bottomPanel.addView(resetButton, LinearLayout.LayoutParams(dp(36), dp(36)).apply { leftMargin = dp(4) })
         bottomPanel.addView(menuButton, LinearLayout.LayoutParams(dp(43), dp(43)).apply { leftMargin = dp(5) })
         navigationSummaryPanel = bottomPanel
         homeContent.addView(bottomPanel, FrameLayout.LayoutParams(
@@ -1185,15 +1209,6 @@ class MainActivity : Activity() {
         val remainingSeconds = activeRouteDurationSeconds * (remainingKm / totalKm).coerceIn(0.0, 1.0)
         val eta = java.text.SimpleDateFormat("HH:mm", Locale.getDefault())
             .format(java.util.Date(System.currentTimeMillis() + (remainingSeconds * 1000).toLong()))
-        val summary = navigationSummaryPanel as? ViewGroup
-        summary?.findViewWithTag<TextView>("navigation_remaining")?.text =
-            "%.1f км".format(Locale.US, remainingKm)
-        summary?.findViewWithTag<TextView>("navigation_time_left")?.text = run {
-            val minutes = (remainingSeconds / 60).toInt()
-            if (minutes >= 60) "${minutes / 60} ч ${minutes % 60} мин" else "$minutes мин"
-        }
-        summary?.findViewWithTag<TextView>("navigation_eta")?.text = eta
-
         // Navigation stays map-first: no persistent instruction banner at the top.
         // The bottom HUD contains only distance, remaining drive time and ETA.
         navigationSummaryPanel?.findViewWithTag<TextView>("navigation_remaining")?.text =
@@ -1322,8 +1337,9 @@ class MainActivity : Activity() {
         recoveryRouteActive = false
         navigationGuidancePanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
         navigationGuidancePanel = null
-        navigationSummaryPanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
-        navigationSummaryPanel = null
+        navigationSummaryPanel?.findViewWithTag<TextView>("navigation_remaining")?.text = "--"
+        navigationSummaryPanel?.findViewWithTag<TextView>("navigation_time_left")?.text = "--"
+        navigationSummaryPanel?.findViewWithTag<TextView>("navigation_eta")?.text = "--:--"
         routePreviewPanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
         routePreviewPanel = null
         clearRouteLines()
