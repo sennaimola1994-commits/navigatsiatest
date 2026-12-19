@@ -87,6 +87,7 @@ class MainActivity : Activity() {
     private var routePreviewHeader: View? = null
     private var navigationGuidancePanel: View? = null
     private var navigationSummaryPanel: View? = null
+    private var dashboardMetricsContainer: LinearLayout? = null
     private var navigationActive = false
     private var navigationArrivalSamples = 0
     private var activeRoutePoints: List<LatLng> = emptyList()
@@ -193,185 +194,105 @@ class MainActivity : Activity() {
             FrameLayout.LayoutParams(dp(64), dp(64), Gravity.CENTER)
         )
 
-        // COMMAND DASHBOARD: keep the existing MapLibre map and navigation logic,
-        // while replacing only the visual layer with a compact truck-cockpit layout.
+        // Map-first cockpit: no top header or status strip. Keep the map unobstructed.
         val wideLayout = resources.configuration.orientation ==
             android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
             resources.configuration.smallestScreenWidthDp >= 600
 
-        val topPanel = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(13), dp(9), dp(13), dp(9))
-            background = rounded(Color.rgb(20, 22, 26), 18)
-            elevation = dp(8).toFloat()
-        }
-        val brandMark = TextView(this).apply {
-            text = "TP"
-            textSize = 17f
-            typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            background = rounded(Color.rgb(48, 51, 57), 11)
-        }
-        topPanel.addView(brandMark, LinearLayout.LayoutParams(dp(38), dp(38)))
-        val brandText = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(10), 0, 0, 0)
-        }
-        brandText.addView(label("TRUCKERS POLSKA", 12f, white, true).apply {
-            gravity = Gravity.START
-            letterSpacing = 0.08f
-        })
-        brandText.addView(label("COMMAND  •  NAVIGATION", 8f, mutedColor, true).apply {
-            gravity = Gravity.START
-            letterSpacing = 0.12f
-            setPadding(0, dp(2), 0, 0)
-        })
-        topPanel.addView(brandText, LinearLayout.LayoutParams(0, -2, 1f))
-        topPanel.addView(label("●  GPS", 10f, accentColor, true))
-        homeContent.addView(topPanel, FrameLayout.LayoutParams(
-            if (wideLayout) dp(300) else FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START
-        ).apply { setMargins(dp(10), dp(8), dp(10), 0) })
-
-        // Compact instrument cluster, inspired by the reference dashboard.
-        val instrumentPanel = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = rounded(Color.rgb(25, 27, 32), 17)
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            elevation = dp(9).toFloat()
-        }
-        val speedBlock = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-        }
-        speedBlock.addView(label("--", 29f, white, true))
-        speedBlock.addView(label("KM/H", 9f, mutedColor, true))
-        instrumentPanel.addView(speedBlock, LinearLayout.LayoutParams(dp(66), -2))
-        instrumentPanel.addView(View(this).apply {
-            setBackgroundColor(Color.rgb(74, 77, 84))
-        }, LinearLayout.LayoutParams(dp(1), dp(38)).apply {
-            setMargins(dp(8), 0, dp(12), 0)
-        })
-        val instrumentData = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        instrumentData.addView(label("CRUISE CONTROL", 9f, mutedColor, true).apply {
-            gravity = Gravity.START
-        })
-        instrumentData.addView(label("Ожидание данных", 11f, white, true).apply {
-            gravity = Gravity.START
-            setPadding(0, dp(3), 0, 0)
-        })
-        instrumentPanel.addView(instrumentData, LinearLayout.LayoutParams(0, -2, 1f))
-        homeContent.addView(instrumentPanel, FrameLayout.LayoutParams(
-            if (wideLayout) dp(190) else dp(158), FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP or Gravity.END
-        ).apply { setMargins(0, dp(if (wideLayout) 8 else 62), dp(10), 0) })
-
-        // The dock is deliberately compact on phones so the map remains the main surface.
         val bottomPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(Color.rgb(23, 25, 29), 20)
-            setPadding(dp(12), dp(11), dp(12), dp(9))
-            elevation = dp(12).toFloat()
+            background = rounded(Color.rgb(20, 22, 26), 17)
+            setPadding(dp(9), dp(7), dp(9), dp(7))
+            elevation = dp(10).toFloat()
         }
-        val routeHeading = LinearLayout(this).apply {
+
+        val dockTop = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        routeHeading.addView(label("ROUTE DATA", 10f, accentColor, true).apply {
-            gravity = Gravity.START
-            letterSpacing = 0.12f
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        routeHeading.addView(label("●  READY", 9f, mutedColor, true))
-        bottomPanel.addView(routeHeading)
-
-        val destination = label("Ожидание маршрута", 13f, white, true).apply {
-            gravity = Gravity.START
-            setPadding(0, dp(5), 0, dp(8))
-        }
-        bottomPanel.addView(destination)
-
-        val metrics = LinearLayout(this).apply {
+        dashboardMetricsContainer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = rounded(Color.rgb(35, 38, 44), 13)
-            setPadding(dp(5), dp(8), dp(5), dp(8))
         }
-        listOf(
-            Triple("-- km", "DISTANCE", 1f),
-            Triple("--:--", "TRAVEL TIME", 1f),
-            Triple("--:--", "ARRIVAL", 1f)
-        ).forEach { item ->
-            val cell = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-            }
-            cell.addView(label(item.first, 16f, white, true))
-            cell.addView(label(item.second, 8f, mutedColor, true).apply {
-                setPadding(0, dp(2), 0, 0)
-            })
-            metrics.addView(cell, LinearLayout.LayoutParams(0, -2, item.third))
-        }
-        bottomPanel.addView(metrics)
-
-        bottomPanel.addView(View(this).apply {
-            setBackgroundColor(Color.rgb(61, 64, 71))
-        }, LinearLayout.LayoutParams(-1, dp(1)).apply {
-            topMargin = dp(9)
-            bottomMargin = dp(7)
-        })
-
-        val quickActions = android.widget.HorizontalScrollView(this).apply {
+        val metricsScroll = android.widget.HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
+            addView(dashboardMetricsContainer)
         }
+        dockTop.addView(metricsScroll, LinearLayout.LayoutParams(0, dp(43), 1f))
+
+        val configureMetrics = TextView(this).apply {
+            text = "＋"
+            textSize = 21f
+            gravity = Gravity.CENTER
+            setTextColor(white)
+            background = rounded(Color.rgb(43, 46, 52), 11)
+            contentDescription = "Настроить нижнюю панель"
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { showDashboardSettings() }
+        }
+        dockTop.addView(configureMetrics, LinearLayout.LayoutParams(dp(38), dp(38)).apply {
+            leftMargin = dp(5)
+        })
+        bottomPanel.addView(dockTop)
+
+        val dockDivider = View(this).apply {
+            setBackgroundColor(Color.rgb(61, 64, 71))
+        }
+        bottomPanel.addView(dockDivider, LinearLayout.LayoutParams(-1, dp(1)).apply {
+            topMargin = dp(5)
+            bottomMargin = dp(5)
+        })
+
         val actionRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         val dashboardActions = listOf(
-            Triple("⌕", "ROUTE", { showRouteMenu() }),
-            Triple("P", "PARKING", { showComingSoon("Поиск парковок") }),
-            Triple("⛽", "FUEL", { showComingSoon("Поиск заправок") }),
-            Triple("⚠", "HAZARDS", { showComingSoon("Предупреждения") }),
-            Triple("◉", "CAMERA", { showComingSoon("Камера") }),
-            Triple("⚙", "SETUP", { showMainMenu() })
+            Triple("⌕", "Маршрут", { showRouteMenu() }),
+            Triple("◎", "Моё положение", {
+                mapView.getMapAsync { map ->
+                    val location = lastKnownLocation ?: latestNavigationFix
+                    if (location != null) {
+                        navigationFollowEnabled = true
+                        map.animateCamera(CameraUpdateFactory.newCameraPosition(
+                            CameraPosition.Builder()
+                                .target(LatLng(location.latitude, location.longitude))
+                                .zoom(17.0).bearing(lastHeading.toDouble()).tilt(45.0).build()
+                        ))
+                    }
+                }
+            }),
+            Triple("☰", "Меню", { showMainMenu() })
         )
         dashboardActions.forEach { item ->
-            val tile = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
+            val control = TextView(this).apply {
+                text = item.first
+                textSize = 22f
                 gravity = Gravity.CENTER
-                background = rounded(Color.rgb(39, 42, 48), 12)
-                setPadding(dp(11), dp(7), dp(11), dp(7))
+                setTextColor(white)
+                background = rounded(Color.rgb(37, 40, 46), 10)
+                contentDescription = item.second
                 isClickable = true
                 isFocusable = true
-                contentDescription = item.second
                 setOnClickListener { item.third() }
             }
-            tile.addView(label(item.first, 20f, white, true))
-            tile.addView(label(item.second, 8f, mutedColor, true).apply {
-                setPadding(0, dp(3), 0, 0)
-            })
-            actionRow.addView(tile, LinearLayout.LayoutParams(dp(66), dp(58)).apply {
-                setMargins(0, 0, dp(7), 0)
+            actionRow.addView(control, LinearLayout.LayoutParams(0, dp(37), 1f).apply {
+                setMargins(dp(3), 0, dp(3), 0)
             })
         }
-        quickActions.addView(actionRow)
-        bottomPanel.addView(quickActions, LinearLayout.LayoutParams(-1, dp(60)))
+        bottomPanel.addView(actionRow)
 
         homeContent.addView(bottomPanel, FrameLayout.LayoutParams(
-            if (wideLayout) dp(260) else FrameLayout.LayoutParams.MATCH_PARENT,
+            if (wideLayout) dp(330) else FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.WRAP_CONTENT,
             if (wideLayout) Gravity.END or Gravity.BOTTOM else Gravity.BOTTOM
         ).apply {
-            if (wideLayout) setMargins(0, dp(62), dp(8), dp(8))
-            else setMargins(dp(8), 0, dp(8), dp(7))
+            if (wideLayout) setMargins(0, 0, dp(9), dp(8))
+            else setMargins(dp(7), 0, dp(7), dp(7))
         })
+        renderDashboardMetrics()
 
         // GPS coordinates remain available from the compact status chip.
         locationInfo = TextView(this).apply {
@@ -1890,6 +1811,79 @@ class MainActivity : Activity() {
                 Toast.makeText(this, "Разреши доступ к местоположению, чтобы видеть себя на карте", Toast.LENGTH_LONG).show()
             }
         }
+    }
+
+    private fun dashboardMetricOptions(): List<Pair<String, String>> = listOf(
+        "speed" to "Скорость",
+        "limit" to "Ограничение",
+        "distance" to "Осталось км",
+        "duration" to "В пути",
+        "arrival" to "Прибытие",
+        "next_turn" to "Манёвр",
+        "coordinates" to "Координаты"
+    )
+
+    private fun selectedDashboardMetrics(): MutableSet<String> {
+        val defaults = "speed,distance,arrival,next_turn"
+        val stored = getPreferences(0).getString("dashboard_metrics", defaults) ?: defaults
+        return stored.split(",").filter { it.isNotBlank() }.toMutableSet()
+    }
+
+    private fun renderDashboardMetrics() {
+        val container = dashboardMetricsContainer ?: return
+        container.removeAllViews()
+        val values = mapOf(
+            "speed" to ("--" to "км/ч"),
+            "limit" to ("--" to "лимит"),
+            "distance" to ("--" to "км осталось"),
+            "duration" to ("--:--" to "в пути"),
+            "arrival" to ("--:--" to "прибытие"),
+            "next_turn" to ("—" to "манёвр"),
+            "coordinates" to ("GPS" to "координаты")
+        )
+        val options = dashboardMetricOptions().toMap()
+        selectedDashboardMetrics().forEach { key ->
+            val item = values[key] ?: return@forEach
+            val chip = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(9), dp(2), dp(9), dp(2))
+                background = rounded(Color.rgb(36, 39, 45), 10)
+            }
+            chip.addView(label(item.first, 14f, white, true))
+            chip.addView(label(item.second, 8f, mutedColor, true).apply {
+                setPadding(0, dp(1), 0, 0)
+            })
+            chip.contentDescription = options[key] ?: item.second
+            container.addView(chip, LinearLayout.LayoutParams(-2, dp(39)).apply {
+                rightMargin = dp(5)
+            })
+        }
+        if (container.childCount == 0) {
+            container.addView(label("Нажмите ＋, чтобы добавить показатели", 10f, mutedColor))
+        }
+    }
+
+    private fun showDashboardSettings() {
+        val options = dashboardMetricOptions()
+        val selected = selectedDashboardMetrics()
+        val labels = options.map { it.second }.toTypedArray()
+        val checked = options.map { selected.contains(it.first) }.toBooleanArray()
+        AlertDialog.Builder(this)
+            .setTitle("Нижняя панель")
+            .setMessage("Выберите показатели, которые хотите видеть на карте.")
+            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                if (isChecked) selected.add(options[which].first)
+                else selected.remove(options[which].first)
+            }
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Сохранить") { _, _ ->
+                getPreferences(0).edit()
+                    .putString("dashboard_metrics", selected.joinToString(","))
+                    .apply()
+                renderDashboardMetrics()
+            }
+            .show()
     }
 
     private fun showMainMenu() {
