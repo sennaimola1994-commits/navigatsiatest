@@ -118,6 +118,7 @@ class MainActivity : Activity() {
     private var locationInfo: TextView? = null
     private var locationUpdatesStarted = false
     private var mapStyleReady = false
+    private var nightMapMode = false
     private var smoothedLocation: Location? = null
     private var lastHeading = 0f
     private var lastCameraUpdateMs = 0L
@@ -264,6 +265,7 @@ class MainActivity : Activity() {
                     }
                 }
             }),
+            Triple("☼", "День / ночь", { toggleMapTheme() }),
             Triple("☰", "Меню", { showMainMenu() })
         )
         dashboardActions.forEach { item ->
@@ -403,17 +405,46 @@ class MainActivity : Activity() {
                 // marker rotation/offset errors during pinch zoom and map gestures.
                 latestNavigationFix?.let { updateLocationArrowPosition(map, it) }
             }
-            map.setStyle("https://tiles.openfreemap.org/styles/liberty", object : Style.OnStyleLoaded {
-                override fun onStyleLoaded(style: Style) {
-                    mapStyleReady = true
-                    ensureLocationPermission()
-                }
-            })
+            nightMapMode = getPreferences(0).getBoolean("night_map_mode", false)
+            applyMapTheme(map, restoreOverlays = false)
             map.cameraPosition = CameraPosition.Builder()
                 .target(LatLng(51.9194, 19.1451))
                 .zoom(5.5)
                 .build()
         }
+    }
+
+    private fun toggleMapTheme() {
+        nightMapMode = !nightMapMode
+        getPreferences(0).edit().putBoolean("night_map_mode", nightMapMode).apply()
+        mapView.getMapAsync { map -> applyMapTheme(map, restoreOverlays = true) }
+        Toast.makeText(this, if (nightMapMode) "Ночная карта" else "Дневная карта", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun applyMapTheme(
+        map: org.maplibre.android.maps.MapLibreMap,
+        restoreOverlays: Boolean
+    ) {
+        mapStyleReady = false
+        val styleUrl = if (nightMapMode) {
+            "https://tiles.openfreemap.org/styles/dark"
+        } else {
+            "https://tiles.openfreemap.org/styles/liberty"
+        }
+        map.setStyle(styleUrl, object : Style.OnStyleLoaded {
+            override fun onStyleLoaded(style: Style) {
+                mapStyleReady = true
+                ensureLocationPermission()
+                if (restoreOverlays) {
+                    if (navigationActive && activeRoutePoints.size >= 2) {
+                        drawActiveNavigationRoute()
+                    } else if (routeOptions.isNotEmpty()) {
+                        drawRoutePreviewLines()
+                    }
+                    latestNavigationFix?.let { updateLocationArrowPosition(map, it) }
+                }
+            }
+        })
     }
 
     private fun loadData() {
