@@ -44,6 +44,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import android.util.Log
 
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
@@ -709,11 +710,12 @@ class MainActivity : Activity() {
                 val task = Runnable {
                     val request = queryBuilder(typed).trim()
                     Thread {
-                        var requestFailed = false
+                        var requestError: String? = null
                         val suggestions = try {
                             fetchPhotonSuggestions(request, layer)
-                        } catch (_: Exception) {
-                            requestFailed = true
+                        } catch (error: Exception) {
+                            requestError = "${error.javaClass.simpleName}: ${error.message ?: "no details"}"
+                            Log.e("TruckersPolska", "Photon autocomplete failed for layer=$layer", error)
                             emptyList()
                         }
                         runOnUiThread {
@@ -722,7 +724,7 @@ class MainActivity : Activity() {
                                 adapter.addAll(suggestions)
                                 adapter.notifyDataSetChanged()
                                 input.error = when {
-                                    requestFailed -> "Сервис подсказок недоступен. Проверьте интернет."
+                                    requestError != null -> "Ошибка подсказок: $requestError"
                                     suggestions.isEmpty() -> "Совпадений нет. Попробуйте другое написание."
                                     else -> null
                                 }
