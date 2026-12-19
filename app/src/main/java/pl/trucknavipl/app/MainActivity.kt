@@ -119,6 +119,7 @@ class MainActivity : Activity() {
     private var locationUpdatesStarted = false
     private var mapStyleReady = false
     private var nightMapMode = false
+    private var mapThemeButton: TextView? = null
     private var smoothedLocation: Location? = null
     private var lastHeading = 0f
     private var lastCameraUpdateMs = 0L
@@ -265,7 +266,7 @@ class MainActivity : Activity() {
                     }
                 }
             }),
-            Triple("☼", "День / ночь", { toggleMapTheme() }),
+            Triple(if (nightMapMode) "☾" else "☼", "День / ночь", { toggleMapTheme() }),
             Triple("☰", "Меню", { showMainMenu() })
         )
         dashboardActions.forEach { item ->
@@ -280,6 +281,7 @@ class MainActivity : Activity() {
                 isFocusable = true
                 setOnClickListener { item.third() }
             }
+            if (item.second == "День / ночь") mapThemeButton = control
             actionRow.addView(control, LinearLayout.LayoutParams(0, dp(37), 1f).apply {
                 setMargins(dp(3), 0, dp(3), 0)
             })
@@ -416,6 +418,7 @@ class MainActivity : Activity() {
 
     private fun toggleMapTheme() {
         nightMapMode = !nightMapMode
+        mapThemeButton?.text = if (nightMapMode) "☾" else "☼"
         getPreferences(0).edit().putBoolean("night_map_mode", nightMapMode).apply()
         mapView.getMapAsync { map -> applyMapTheme(map, restoreOverlays = true) }
         Toast.makeText(this, if (nightMapMode) "Ночная карта" else "Дневная карта", Toast.LENGTH_SHORT).show()
