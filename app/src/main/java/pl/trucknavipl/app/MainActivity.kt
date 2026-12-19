@@ -414,20 +414,23 @@ class MainActivity : Activity() {
                 }
             }
             map.addOnMapClickListener { point ->
+                showSelectedMapPoint(map, point)
                 if (citySelectionMode) {
                     citySelectionMode = false
-                    showSelectedMapPoint(map, point)
                     val destinationLabel = "$citySelectionLabel • выбранная точка"
                     AlertDialog.Builder(this@MainActivity)
                         .setTitle("Точка назначения")
-                        .setMessage("Построить грузовой маршрут до выбранной точки?")
+                        .setMessage("Выберите, как использовать эту точку.")
                         .setNegativeButton("Выбрать другую") { _, _ -> citySelectionMode = true }
-                        .setPositiveButton("Построить маршрут") { _, _ ->
-                            calculateTruckRoute(point, destinationLabel)
-                        }
-                        .show()
+                        .setItems(arrayOf("Навигация до точки", "Промежуточный пункт", "Сохранить место")) { _, which ->
+                            when (which) {
+                                0 -> calculateTruckRoute(point, destinationLabel)
+                                1 -> addIntermediateMapPoint(point)
+                                2 -> saveMapPoint(point)
+                            }
+                        }.show()
                 } else {
-                    showSelectedMapPoint(map, point)
+                    showMapPointActions(point)
                 }
                 true
             }
@@ -457,6 +460,53 @@ class MainActivity : Activity() {
                 .snippet(coordinates)
                 .icon(IconFactory.getInstance(this).defaultMarker())
         )
+    }
+
+    private fun showMapPointActions(point: LatLng) {
+        val coords = String.format(Locale.US, "%.5f, %.5f", point.latitude, point.longitude)
+        AlertDialog.Builder(this)
+            .setTitle("Точка на карте")
+            .setMessage(coords)
+            .setItems(arrayOf("Навигация до точки", "Промежуточный пункт", "Сохранить место")) { _, which ->
+                when (which) {
+                    0 -> calculateTruckRoute(point, "Выбранная точка")
+                    1 -> addIntermediateMapPoint(point)
+                    2 -> saveMapPoint(point)
+                }
+            }.show()
+    }
+
+    private fun addIntermediateMapPoint(point: LatLng) {
+        val destination = navigationDestinationPoint ?: activeRoutePoints.lastOrNull()
+        if (destination == null || activeRouteDestination.isBlank()) {
+            toast("Сначала выберите конечный пункт назначения")
+            return
+        }
+        calculateTruckRoute(destination, activeRouteDestination, point)
+    }
+
+    private fun saveMapPoint(point: LatLng) {
+        val edit = EditText(this).apply {
+            hint = "Например: парковка, въезд, склад"
+            setSingleLine(true)
+            setText("Сохранённое место")
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Сохранить место")
+            .setMessage(String.format(Locale.US, "%.5f, %.5f", point.latitude, point.longitude))
+            .setView(edit)
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Сохранить") { _, _ ->
+                val name = edit.text.toString().trim().ifBlank { "Сохранённое место" }
+                val prefs = getPreferences(0)
+                val places = try { JSONArray(prefs.getString("saved_map_places", "[]") ?: "[]") }
+                    catch (_: Exception) { JSONArray() }
+                places.put(JSONObject().put("name", name).put("lat", point.latitude)
+                    .put("lon", point.longitude).put("coordinates",
+                        String.format(Locale.US, "%.6f, %.6f", point.latitude, point.longitude)))
+                prefs.edit().putString("saved_map_places", places.toString()).apply()
+                toast("Место «$name» сохранено")
+            }.show()
     }
 
     private fun toggleMapTheme() {
@@ -974,7 +1024,7 @@ class MainActivity : Activity() {
         return Regex("-?\\d+(?:[.,]\\d+)?").find(raw)?.value?.replace(',', '.')?.toDoubleOrNull() ?: fallback
     }
 
-    private fun calculateTruckRoute(destination: LatLng, label: String) {
+    private fun calculateTruckRoute(destination: LatLng, label: String, intermediate: LatLng? = null) {
         val origin = lastKnownLocation ?: latestNavigationFix
         if (origin == null) {
             toast("Адрес найден, но GPS ещё не определён. Включите геолокацию и подождите фикса.")
@@ -988,9 +1038,13 @@ class MainActivity : Activity() {
         val height = if (heightText.contains("До 3")) 3.0 else if (heightText.contains("3,0–3,5")) 3.5 else if (heightText.contains("3,5–4,0")) 4.0 else 4.0
         val width = if (widthText.contains("До 2,3")) 2.3 else if (widthText.contains("2,3–2,5")) 2.5 else if (widthText.contains("2,5–2,55")) 2.55 else 2.55
         val adr = (prefs.getString("truck_adr", "Нет ADR") ?: "Нет ADR").contains("Есть")
-        val request = JSONObject().put("locations", JSONArray()
+        val locations = JSONArray()
             .put(JSONObject().put("lat", origin.latitude).put("lon", origin.longitude))
-            .put(JSONObject().put("lat", destination.latitude).put("lon", destination.longitude)))
+        if (intermediate != null) {
+            locations.put(JSONObject().put("lat", intermediate.latitude).put("lon", intermediate.longitude))
+        }
+        locations.put(JSONObject().put("lat", destination.latitude).put("lon", destination.longitude))
+        val request = JSONObject().put("locations", locations)
             .put("costing", "truck")
             .put("costing_options", JSONObject().put("truck", JSONObject()
                 .put("height", height).put("width", width)
@@ -1016,20 +1070,35 @@ class MainActivity : Activity() {
                 if (status !in 200..299) throw IllegalStateException("Маршрутизатор вернул HTTP $status")
                 val response = JSONObject(body)
                 fun readOption(trip: JSONObject, routeName: String): RouteOption {
-                    val leg = trip.getJSONArray("legs").getJSONObject(0)
-                    val points = decodePolyline6(leg.getString("shape"))
-                    val summary = trip.optJSONObject("summary") ?: leg.optJSONObject("summary") ?: JSONObject()
-                    val steps = leg.optJSONArray("maneuvers") ?: JSONArray()
-                    val maneuvers = (0 until steps.length()).mapNotNull { index ->
-                        val maneuver = steps.optJSONObject(index) ?: return@mapNotNull null
-                        val instruction = maneuver.optString("instruction").trim()
-                        if (instruction.isBlank()) return@mapNotNull null
-                        RouteManeuver(instruction, maneuver.optInt("begin_shape_index", 0)
-                            .coerceIn(0, (points.size - 1).coerceAtLeast(0)))
+                    val legs = trip.getJSONArray("legs")
+                    val points = mutableListOf<LatLng>()
+                    val maneuvers = mutableListOf<RouteManeuver>()
+                    var distanceKm = 0.0
+                    var durationSeconds = 0.0
+                    for (legIndex in 0 until legs.length()) {
+                        val leg = legs.getJSONObject(legIndex)
+                        val legPoints = decodePolyline6(leg.getString("shape"))
+                        val offset = points.size - if (points.isNotEmpty() && legPoints.isNotEmpty()) 1 else 0
+                        if (points.isEmpty()) points.addAll(legPoints)
+                        else points.addAll(legPoints.drop(1))
+                        val summary = leg.optJSONObject("summary") ?: JSONObject()
+                        distanceKm += summary.optDouble("length", 0.0)
+                        durationSeconds += summary.optDouble("time", 0.0)
+                        val steps = leg.optJSONArray("maneuvers") ?: JSONArray()
+                        for (index in 0 until steps.length()) {
+                            val maneuver = steps.optJSONObject(index) ?: continue
+                            val instruction = maneuver.optString("instruction").trim()
+                            if (instruction.isNotBlank()) maneuvers.add(RouteManeuver(instruction,
+                                (offset + maneuver.optInt("begin_shape_index", 0)).coerceIn(0, (points.size - 1).coerceAtLeast(0))))
+                        }
+                    }
+                    val summary = trip.optJSONObject("summary")
+                    if (summary != null) {
+                        distanceKm = summary.optDouble("length", distanceKm)
+                        durationSeconds = summary.optDouble("time", durationSeconds)
                     }
                     val instructions = maneuvers.take(4).map { it.instruction }
-                    return RouteOption(points, summary.optDouble("length", 0.0),
-                        summary.optDouble("time", 0.0), instructions, routeName, maneuvers)
+                    return RouteOption(points, distanceKm, durationSeconds, instructions, routeName, maneuvers)
                 }
                 val options = mutableListOf<RouteOption>()
                 options.add(readOption(response.getJSONObject("trip"), "Основной маршрут"))
