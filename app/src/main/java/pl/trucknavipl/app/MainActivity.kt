@@ -298,8 +298,12 @@ class MainActivity : Activity() {
             setOnClickListener { showMainMenu() }
         }
         val resetButton = TextView(this).apply {
-            text = "×"; textSize = 19f; gravity = Gravity.CENTER
-            setTextColor(Color.rgb(255, 112, 112))
+            text = "Отменить маршрут"
+            textSize = 10f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(255, 132, 132))
+            setPadding(dp(7), 0, dp(7), 0)
             background = GradientDrawable().apply {
                 setColor(Color.rgb(38, 27, 30))
                 cornerRadius = dp(9).toFloat()
@@ -308,28 +312,22 @@ class MainActivity : Activity() {
             contentDescription = "Отменить маршрут"
             isClickable = true; isFocusable = true
             setOnClickListener {
-                if (navigationActive || activeRoutePoints.isNotEmpty()) {
+                if (navigationActive || activeRoutePoints.isNotEmpty() || routeOptions.isNotEmpty()) {
                     AlertDialog.Builder(this@MainActivity)
                         .setMessage("Отменить текущий маршрут?")
                         .setNegativeButton("Нет", null)
-                        .setPositiveButton("Отменить") { _, _ ->
-                            if (navigationActive) finishNavigation() else {
-                                clearRoutePreview()
-                                activeRoutePoints = emptyList()
-                                activeRouteDestination = ""
-                                routeOptions = emptyList()
-                                showHome()
-                            }
+                        .setPositiveButton("Отменить маршрут") { _, _ ->
+                            finishNavigation()
                         }.show()
                 } else toast("Активного маршрута нет")
             }
         }
-        // The cancel-route control exists only while a route is previewed or active.
-        if (navigationActive || activeRoutePoints.size >= 2 || routeOptions.isNotEmpty()) {
-            bottomPanel.addView(resetButton, LinearLayout.LayoutParams(dp(27), dp(27)).apply {
-                leftMargin = dp(3)
-            })
-        }
+        // Keep the clearly labelled cancel action on the home screen at all times.
+        // This dock is created once, so hiding/adding the button conditionally here
+        // would make it disappear when a route is selected later.
+        bottomPanel.addView(resetButton, LinearLayout.LayoutParams(dp(104), dp(34)).apply {
+            leftMargin = dp(4)
+        })
         bottomPanel.addView(menuButton, LinearLayout.LayoutParams(dp(34), dp(34)).apply { leftMargin = dp(4) })
         homeBottomDock = bottomPanel
         homeBottomDockParams = FrameLayout.LayoutParams(
