@@ -782,6 +782,11 @@ class MainActivity : Activity() {
         // showPage() detaches MapView, so camera updates alone cannot reveal the map.
         citySelectionLabel = cityName
         citySelectionMode = false
+        // City browsing is a deliberate map-search mode: stop the GPS follow
+        // camera before moving to the searched settlement, otherwise the
+        // 16 ms navigation frame loop immediately pulls the map back to the truck.
+        navigationFollowEnabled = false
+        locationArrowView?.visibility = View.INVISIBLE
         showHome()
         toast("Загружаю карту населённого пункта…")
         Thread {
@@ -817,11 +822,15 @@ class MainActivity : Activity() {
                     .build()
                 runOnUiThread {
                     citySelectionMode = true
+                    navigationFollowEnabled = false
+                    locationArrowView?.visibility = View.INVISIBLE
                     mapView.getMapAsync { map ->
                         map.uiSettings.isRotateGesturesEnabled = false
-                        map.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, dp(44)))
+                        // Fit the whole settlement while keeping the GPS follow
+                        // loop detached from this camera position.
+                        map.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, dp(56), 700))
                     }
-                    toast("Показан весь город. Коснитесь карты, чтобы выбрать точку назначения.")
+                    toast("Показан весь город: $cityName. Коснитесь карты, чтобы выбрать точку назначения.")
                 }
             } catch (_: Exception) {
                 runOnUiThread { toast("Не удалось загрузить город. Проверьте интернет и повторите поиск.") }
@@ -2175,6 +2184,10 @@ class MainActivity : Activity() {
     private fun updateLocationArrowPosition(map: org.maplibre.android.maps.MapLibreMap, fix: Location) {
         val arrow = locationArrowView ?: return
         if (arrow.parent !== homeContent) return
+        if (citySelectionMode) {
+            arrow.visibility = View.INVISIBLE
+            return
+        }
         val point = map.projection.toScreenLocation(LatLng(fix.latitude, fix.longitude))
         val width = mapView.width
         val height = mapView.height
