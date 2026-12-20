@@ -1387,7 +1387,11 @@ class MainActivity : Activity() {
                     .bearing(heading.toDouble())
                     .tilt(48.0)
                     .build()
-                map.animateCamera(CameraUpdateFactory.newCameraPosition(camera), 850)
+                // The live GPS frame loop also moves the camera every 16 ms. An animated
+                // camera transition is overwritten by that loop before its zoom completes.
+                // Apply the driving zoom/tilt immediately; the frame loop then keeps this zoom
+                // while smoothly following the latest GPS position and heading.
+                map.moveCamera(CameraUpdateFactory.newCameraPosition(camera))
             }
         }
     }
