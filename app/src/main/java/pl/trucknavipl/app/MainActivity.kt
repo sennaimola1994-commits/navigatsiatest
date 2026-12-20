@@ -780,8 +780,12 @@ class MainActivity : Activity() {
 
 
     private fun showCitySelectionMap(cityName: String) {
-        // City-only input intentionally waits for a precise map-selected destination.
+        // Leave the address form and reattach the persistent MapView before geocoding.
+        // showPage() detaches MapView, so camera updates alone cannot reveal the map.
         citySelectionLabel = cityName
+        citySelectionMode = false
+        showHome()
+        toast("Загружаю карту населённого пункта…")
         Thread {
             try {
                 val query = URLEncoder.encode("$cityName, Polska", "UTF-8")
