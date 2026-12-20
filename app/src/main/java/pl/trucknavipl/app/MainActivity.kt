@@ -1210,6 +1210,24 @@ class MainActivity : Activity() {
         activeRouteDurationSeconds = option.durationSeconds
         activeRouteManeuvers = option.maneuvers
         lastAnnouncedManeuverIndex = -1
+        updateRouteHud(
+            option.distanceKm,
+            option.durationSeconds,
+            System.currentTimeMillis() + (option.durationSeconds * 1000.0).toLong()
+        )
+    }
+
+    private fun updateRouteHud(distanceKm: Double, durationSeconds: Double, etaMillis: Long) {
+        val distanceText = "%.1f км".format(Locale.US, distanceKm.coerceAtLeast(0.0))
+        val minutes = (durationSeconds.coerceAtLeast(0.0) / 60.0).toInt()
+        val timeText = if (minutes >= 60) "${minutes / 60} ч ${minutes % 60} мин" else "${minutes} мин"
+        val etaText = java.text.SimpleDateFormat("HH:mm", Locale.getDefault())
+            .format(java.util.Date(etaMillis))
+        listOf(homeBottomDock, navigationSummaryPanel).forEach { panel ->
+            panel?.findViewWithTag<TextView>("navigation_remaining")?.text = distanceText
+            panel?.findViewWithTag<TextView>("navigation_time_left")?.text = timeText
+            panel?.findViewWithTag<TextView>("navigation_eta")?.text = etaText
+        }
     }
 
     private fun showRoutePreview(adr: Boolean) {
@@ -1473,13 +1491,8 @@ class MainActivity : Activity() {
             .format(java.util.Date(System.currentTimeMillis() + (remainingSeconds * 1000).toLong()))
         // Navigation stays map-first: no persistent instruction banner at the top.
         // The bottom HUD contains only distance, remaining drive time and ETA.
-        navigationSummaryPanel?.findViewWithTag<TextView>("navigation_remaining")?.text =
-            "%.1f км".format(Locale.US, remainingKm)
-        navigationSummaryPanel?.findViewWithTag<TextView>("navigation_time_left")?.text = run {
-            val minutes = (remainingSeconds / 60).toInt()
-            if (minutes >= 60) "${minutes / 60} ч ${minutes % 60} мин" else "$minutes мин"
-        }
-        navigationSummaryPanel?.findViewWithTag<TextView>("navigation_eta")?.text = eta
+        updateRouteHud(remainingKm, remainingSeconds,
+            System.currentTimeMillis() + (remainingSeconds * 1000.0).toLong())
     }
 
     private fun updateTurnInfo(nearestIndex: Int) {
@@ -1656,9 +1669,7 @@ class MainActivity : Activity() {
         recoveryRouteActive = false
         navigationGuidancePanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
         navigationGuidancePanel = null
-        navigationSummaryPanel?.findViewWithTag<TextView>("navigation_remaining")?.text = "--"
-        navigationSummaryPanel?.findViewWithTag<TextView>("navigation_time_left")?.text = "--"
-        navigationSummaryPanel?.findViewWithTag<TextView>("navigation_eta")?.text = "--:--"
+        updateRouteHud(0.0, 0.0, System.currentTimeMillis())
         routePreviewPanel?.let { (it.parent as? ViewGroup)?.removeView(it) }
         routePreviewPanel = null
         clearRouteLines()
