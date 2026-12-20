@@ -759,24 +759,21 @@ class MainActivity : Activity() {
         }
         val house = field(b, "Номер дома", "")
         b.addView(note("Подсказки появляются по мере ввода. Сначала выберите город, затем улицу. После ввода номера дома приложение найдёт координаты и построит грузовой маршрут."))
-        b.addView(primary("Проложить") {
+        b.addView(primary("Далее") {
             val cityValue = city.text.toString().trim()
             val streetValue = street.text.toString().trim()
+            val houseValue = house.text.toString().trim()
             if (cityValue.isBlank()) {
-                toast("Введите город")
-            } else if (streetValue.isBlank()) {
+                toast("Введите населённый пункт")
+            } else if (streetValue.isBlank() && houseValue.isBlank()) {
+                // City-only destination: open the map framed to the selected settlement.
                 showCitySelectionMap(cityValue)
             } else {
-                val query = listOf(streetValue, house.text.toString(), postal.text.toString(),
+                val query = listOf(streetValue, houseValue, postal.text.toString(),
                     cityValue, country.text.toString())
                     .map { it.trim() }.filter { it.isNotBlank() }.joinToString(", ")
                 geocodeAddressAndRoute(query)
             }
-        })
-        b.addView(secondary("Карта") {
-            val cityValue = city.text.toString().trim()
-            if (cityValue.isBlank()) toast("Сначала введите город")
-            else showCitySelectionMap(cityValue)
         })
         showPage(b)
     }
