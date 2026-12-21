@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Geometric TP monogram -->
+    <path
+        android:fillColor="#FFFDFB"
+        android:pathData="M17,24 L48,24 L48,31 L37,31 L37,62 L28,62 L28,31 L17,31 Z" />
+    <path
+        android:fillColor="#FFFDFB"
+        android:pathData="M54,24 L70,24 C82,24 89,30 89,41 C89,52 82,58 70,58 L64,58 L64,70 L54,70 Z M64,33 L64,49 L70,49 C76,49 80,46 80,41 C80,36 76,33 70,33 Z" />
+    <!-- Road sweeping forward beneath the monogram -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M17,91 C31,82 40,75 49,66 C57,58 65,52 84,46"
+        android:strokeColor="#FFFDFB"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M39,91 C49,83 57,76 66,67"
+        android:strokeColor="#AEB2B8"
+        android:strokeWidth="2"
+        android:strokeLineCap="round" />
+</vector>
