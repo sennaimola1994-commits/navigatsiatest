@@ -244,20 +244,28 @@ class MainActivity : Activity() {
         speedLimitBadge = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.WHITE)
-                setStroke(dp(4), Color.rgb(205, 35, 42))
-            }
-            setPadding(dp(4), dp(4), dp(4), dp(4))
-            elevation = dp(10).toFloat()
-            addView(txt("—", 22f, Color.rgb(18, 20, 24), true).apply {
-                tag = "speed_limit_value"
+            background = null
+            elevation = dp(12).toFloat()
+            val signFace = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.WHITE)
+                    setStroke(dp(4), Color.rgb(205, 35, 42))
+                }
+                addView(txt("—", 27f, Color.rgb(18, 20, 24), true).apply {
+                    tag = "speed_limit_value"
+                    gravity = Gravity.CENTER
+                }, LinearLayout.LayoutParams(dp(72), dp(72)))
+            }
+            addView(signFace, LinearLayout.LayoutParams(dp(76), dp(76)))
+            addView(txt("км/ч", 10f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(2), 0, 0)
             })
-            addView(txt("км/ч", 8f, Color.rgb(18, 20, 24), true))
         }
-        homeContent.addView(speedLimitBadge, FrameLayout.LayoutParams(dp(66), dp(66),
+        homeContent.addView(speedLimitBadge, FrameLayout.LayoutParams(dp(80), dp(94),
             Gravity.TOP or Gravity.END).apply { setMargins(0, dp(12), dp(12), 0) })
 
         // Compact map HUD: only route distance, remaining drive time, ETA and menu.
@@ -443,7 +451,9 @@ class MainActivity : Activity() {
         homeContent.addView(mapControls, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.END or Gravity.CENTER_VERTICAL
-        ).apply { rightMargin = dp(10); topMargin = dp(54) })
+        ).apply { rightMargin = dp(10) })
+        // Keep the control stack clearly below the speed sign even on short map viewports.
+        mapControls.translationY = dp(150).toFloat()
 
         loadData()
         val prefs = getPreferences(0)
@@ -872,7 +882,24 @@ class MainActivity : Activity() {
             dropDownHeight = dp(240)
             setSingleLine(true)
         }
-        val adapter = ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, mutableListOf<String>())
+        // Do not let AutoCompleteTextView's default prefix filter discard transliterated
+        // matches (for example typed "Lodz" versus the Polish label "Łódź").
+        val adapter = object : ArrayAdapter<String>(
+            this, android.R.layout.simple_dropdown_item_1line, mutableListOf<String>()
+        ) {
+            override fun getFilter(): android.widget.Filter = object : android.widget.Filter() {
+                override fun performFiltering(constraint: CharSequence?): FilterResults {
+                    val results = FilterResults()
+                    val all = (0 until count).mapNotNull { getItem(it) }
+                    results.values = all
+                    results.count = all.size
+                    return results
+                }
+                override fun publishResults(constraint: CharSequence?, results: FilterResults?) {
+                    notifyDataSetChanged()
+                }
+            }
+        }
         input.setAdapter(adapter)
         parent.addView(input, match().apply { bottomMargin = dp(3) })
 
@@ -925,100 +952,106 @@ class MainActivity : Activity() {
     }
 
     private fun fetchPhotonSuggestions(query: String, layer: String): List<String> {
-        // Add an explicit Poland context. Photon otherwise often ranks similarly
-        // named places outside Poland ahead of the intended Polish result.
         val cleanQuery = query.trim().replace(Regex("\\s+"), " ")
         if (cleanQuery.isBlank()) return emptyList()
-        val searchQuery = if (layer == "city" &&
-            !cleanQuery.contains("polska", true) &&
-            !cleanQuery.contains("poland", true)) "$cleanQuery, Polska" else cleanQuery
-        val encoded = URLEncoder.encode(searchQuery, "UTF-8").replace("+", "%20")
-        val url = "https://photon.komoot.io/api/?q=$encoded&limit=20&lang=pl"
         val suggestions = linkedSetOf<String>()
-
-        try {
-            val features = JSONObject(requestGeocoderJson(
-                url, "TruckersPolska/1.0 (Android autocomplete)"
-            )).optJSONArray("features") ?: JSONArray()
-            for (index in 0 until features.length()) {
-                val feature = features.optJSONObject(index) ?: continue
-                val properties = feature.optJSONObject("properties") ?: continue
-                val countryCode = properties.optString("countrycode")
-                val countryName = properties.optString("country")
-                if (countryCode.isNotBlank() && !countryCode.equals("PL", true)) continue
-                if (countryCode.isBlank() && countryName.isNotBlank() &&
-                    !countryName.equals("Polska", true) && !countryName.equals("Poland", true)) continue
-
-                val type = properties.optString("type").lowercase(Locale.ROOT)
-                val primary = if (layer == "city") {
-                    properties.optString("name").ifBlank { properties.optString("city") }
-                } else {
-                    properties.optString("street").ifBlank { properties.optString("name") }
-                }
-                if (primary.isBlank() || primary == "null") continue
-                if (layer == "city" && type.isNotBlank() &&
-                    type !in setOf("city", "town", "village", "municipality", "hamlet", "locality")) continue
-                if (layer == "street" && properties.optString("street").isBlank() &&
-                    type !in setOf("street", "house")) continue
-
-                val region = properties.optString("state").ifBlank { properties.optString("county") }
-                val label = if (layer == "city" && region.isNotBlank() && !region.equals(primary, true))
-                    "$primary, $region" else primary
-                suggestions.add(label)
-                if (suggestions.size >= 8) break
+        val isCity = layer == "city"
+        // Search both the exact Latin spelling and Polish diacritic spelling.
+        // A city-only query is deliberately not narrowed to one provider's language.
+        val variants = linkedSetOf(cleanQuery)
+        if (isCity && cleanQuery.equals("lodz", true)) variants.add("Łódź")
+        if (isCity) {
+            variants.add("$cleanQuery, Poland")
+            variants.add("$cleanQuery, Polska")
+            if (cleanQuery.equals("lodz", true)) {
+                variants.add("Łódź, Poland")
+                variants.add("Łódź, Polska")
             }
-        } catch (error: Exception) {
-            Log.w("TruckersPolska", "Photon autocomplete failed for layer=$layer", error)
+        }
+        for (variant in variants) {
+            try {
+                val encoded = URLEncoder.encode(variant, "UTF-8").replace("+", "%20")
+                val url = "https://photon.komoot.io/api/?q=$encoded&limit=30&lang=en"
+                val features = JSONObject(requestGeocoderJson(
+                    url, "TruckersPolska/1.1 (Android autocomplete)"
+                )).optJSONArray("features") ?: JSONArray()
+                for (index in 0 until features.length()) {
+                    val feature = features.optJSONObject(index) ?: continue
+                    val properties = feature.optJSONObject("properties") ?: continue
+                    val countryCode = properties.optString("countrycode")
+                    val countryName = properties.optString("country")
+                    if (countryCode.isNotBlank() && !countryCode.equals("PL", true)) continue
+                    if (countryCode.isBlank() && countryName.isNotBlank() &&
+                        !countryName.equals("Polska", true) && !countryName.equals("Poland", true)) continue
+                    val type = properties.optString("type").lowercase(Locale.ROOT)
+                    val primary = if (isCity) properties.optString("name").ifBlank {
+                        properties.optString("city")
+                    } else properties.optString("street").ifBlank {
+                        properties.optString("name")
+                    }
+                    if (primary.isBlank() || primary == "null") continue
+                    if (isCity && type.isNotBlank() &&
+                        type !in setOf("city", "town", "village", "municipality", "hamlet", "locality", "district")) continue
+                    if (!isCity && properties.optString("street").isBlank() &&
+                        type !in setOf("street", "house")) continue
+                    val region = properties.optString("state").ifBlank { properties.optString("county") }
+                    suggestions.add(if (isCity && region.isNotBlank() && !region.equals(primary, true))
+                        "$primary, $region" else primary)
+                    if (suggestions.size >= 8) break
+                }
+            } catch (error: Exception) {
+                Log.w("TruckersPolska", "Photon autocomplete failed for '$variant'", error)
+            }
+            if (suggestions.size >= 8) break
         }
 
-        // Nominatim is a fallback only when Photon found no usable Polish result.
-        // Query the Polish context for city names and accept all common OSM place
-        // types; some Polish municipalities are tagged as locality/administrative.
-        if (suggestions.isEmpty()) {
-            try {
-                val nominatimQuery = URLEncoder.encode(searchQuery, "UTF-8").replace("+", "%20")
-                val nominatimUrl = "https://nominatim.openstreetmap.org/search?q=$nominatimQuery&format=jsonv2&addressdetails=1&namedetails=1&accept-language=pl&limit=15&countrycodes=pl"
-                val results = JSONArray(requestGeocoderJson(
-                    nominatimUrl, "TruckersPolska/1.0 (Android autocomplete; contact: support@truckerspolska.app)"
-                ))
-                for (index in 0 until results.length()) {
-                    val item = results.optJSONObject(index) ?: continue
-                    val address = item.optJSONObject("address") ?: JSONObject()
-                    val namedetails = item.optJSONObject("namedetails") ?: JSONObject()
-                    val label = if (layer == "city") {
-                        address.optString("city").ifBlank {
-                            address.optString("town").ifBlank {
-                                address.optString("village").ifBlank {
-                                    address.optString("municipality").ifBlank {
-                                        address.optString("hamlet").ifBlank {
-                                            namedetails.optString("name").ifBlank { item.optString("name") }
+        // Always query Nominatim too: Photon can return irrelevant objects while
+        // omitting the correctly transliterated Polish settlement.
+        if (suggestions.size < 8) {
+            for (variant in variants) {
+                try {
+                    val nominatimQuery = URLEncoder.encode(variant, "UTF-8").replace("+", "%20")
+                    val nominatimUrl = "https://nominatim.openstreetmap.org/search?q=$nominatimQuery&format=jsonv2&addressdetails=1&namedetails=1&accept-language=en&limit=20&countrycodes=pl"
+                    val results = JSONArray(requestGeocoderJson(
+                        nominatimUrl, "TruckersPolska/1.1 (Android autocomplete; contact: support@truckerspolska.app)"
+                    ))
+                    for (index in 0 until results.length()) {
+                        val item = results.optJSONObject(index) ?: continue
+                        val address = item.optJSONObject("address") ?: JSONObject()
+                        val namedetails = item.optJSONObject("namedetails") ?: JSONObject()
+                        val placeType = item.optString("type").lowercase(Locale.ROOT)
+                        val addressType = item.optString("addresstype").lowercase(Locale.ROOT)
+                        if (isCity && placeType !in setOf("city", "town", "village", "municipality", "hamlet", "locality", "administrative") &&
+                            addressType !in setOf("city", "town", "village", "municipality", "hamlet", "locality")) continue
+                        val label = if (isCity) {
+                            address.optString("city").ifBlank {
+                                address.optString("town").ifBlank {
+                                    address.optString("village").ifBlank {
+                                        address.optString("municipality").ifBlank {
+                                            address.optString("hamlet").ifBlank {
+                                                namedetails.optString("name").ifBlank { item.optString("name") }
+                                            }
                                         }
                                     }
                                 }
                             }
-                        }
-                    } else {
-                        address.optString("road").ifBlank {
+                        } else address.optString("road").ifBlank {
                             namedetails.optString("name").ifBlank { item.optString("name") }
                         }
+                        if (label.isBlank() || label == "null") continue
+                        val context = if (!isCity) address.optString("city").ifBlank {
+                            address.optString("town").ifBlank { address.optString("village").ifBlank {
+                                address.optString("municipality")
+                            } }
+                        } else address.optString("state").ifBlank { address.optString("county") }
+                        suggestions.add(if (context.isNotBlank() && !label.contains(context, true))
+                            "$label, $context" else label)
+                        if (suggestions.size >= 8) break
                     }
-                    if (label.isBlank() || label == "null") continue
-                    val context = if (layer == "street") {
-                        address.optString("city").ifBlank {
-                            address.optString("town").ifBlank {
-                                address.optString("village").ifBlank { address.optString("municipality") }
-                            }
-                        }
-                    } else {
-                        address.optString("state").ifBlank { address.optString("county") }
-                    }
-                    val display = if (context.isNotBlank() && !label.contains(context, true))
-                        "$label, $context" else label
-                    suggestions.add(display)
-                    if (suggestions.size >= 8) break
+                } catch (error: Exception) {
+                    Log.e("TruckersPolska", "Nominatim autocomplete failed for '$variant'", error)
                 }
-            } catch (error: Exception) {
-                Log.e("TruckersPolska", "Nominatim autocomplete fallback failed for layer=$layer", error)
+                if (suggestions.size >= 8) break
             }
         }
         return suggestions.toList()
@@ -2269,26 +2302,60 @@ class MainActivity : Activity() {
         Thread {
             var connection: HttpURLConnection? = null
             try {
-                val query = "[out:json][timeout:12];(way(around:35,${location.latitude},${location.longitude})[highway][maxspeed];);out tags;"
+                val query = "[out:json][timeout:18];way(around:70,${location.latitude},${location.longitude})[highway][maxspeed];out tags geom;"
                 val encoded = URLEncoder.encode(query, "UTF-8")
-                connection = (URL("https://overpass-api.de/api/interpreter?data=$encoded").openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 12_000
-                    readTimeout = 18_000
-                    setRequestProperty("User-Agent", "TRUCK-NAVI-PL/1.0 (Android)")
+                val endpoints = listOf(
+                    "https://overpass-api.de/api/interpreter?data=$encoded",
+                    "https://overpass.kumi.systems/api/interpreter?data=$encoded",
+                    "https://overpass.private.coffee/api/interpreter?data=$encoded"
+                )
+                var json: JSONObject? = null
+                var lastError: Exception? = null
+                for (endpoint in endpoints) {
+                    try {
+                        connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 10_000
+                            readTimeout = 20_000
+                            setRequestProperty("User-Agent", "TRUCK-NAVI-PL/1.1 (Android)")
+                        }
+                        val status = connection.responseCode
+                        if (status !in 200..299) throw IllegalStateException("HTTP $status")
+                        json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+                        break
+                    } catch (endpointError: Exception) {
+                        lastError = endpointError
+                        connection?.disconnect()
+                        connection = null
+                    }
                 }
-                val status = connection.responseCode
-                if (status !in 200..299) throw IllegalStateException("HTTP $status")
-                val json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
-                val elements = json.optJSONArray("elements") ?: JSONArray()
-                val limits = mutableListOf<Int>()
+                val response = json ?: throw (lastError ?: IllegalStateException("Overpass unavailable"))
+                val elements = response.optJSONArray("elements") ?: JSONArray()
+                var nearestLimit: Int? = null
+                var nearestDistance = Float.MAX_VALUE
                 for (i in 0 until elements.length()) {
-                    val tags = elements.optJSONObject(i)?.optJSONObject("tags") ?: continue
+                    val element = elements.optJSONObject(i) ?: continue
+                    val tags = element.optJSONObject("tags") ?: continue
+                    val geometry = element.optJSONArray("geometry") ?: continue
+                    var wayDistance = Float.MAX_VALUE
+                    for (j in 0 until geometry.length()) {
+                        val node = geometry.optJSONObject(j) ?: continue
+                        val lat = node.optDouble("lat", Double.NaN)
+                        val lon = node.optDouble("lon", Double.NaN)
+                        if (!lat.isFinite() || !lon.isFinite()) continue
+                        val distance = FloatArray(1)
+                        Location.distanceBetween(location.latitude, location.longitude, lat, lon, distance)
+                        if (distance[0] < wayDistance) wayDistance = distance[0]
+                    }
+                    if (wayDistance >= nearestDistance) continue
                     val raw = tags.optString("maxspeed", "").trim().lowercase(Locale.ROOT)
                     val number = Regex("\\d+(?:[.,]\\d+)?").find(raw)?.value?.replace(",", ".")?.toDoubleOrNull() ?: continue
                     val kmh = if (raw.contains("mph")) (number * 1.60934).toInt() else number.toInt()
-                    if (kmh in 5..140) limits.add(kmh)
+                    if (kmh in 5..140) {
+                        nearestDistance = wayDistance
+                        nearestLimit = kmh
+                    }
                 }
-                val selected = limits.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
+                val selected = nearestLimit.takeIf { nearestDistance <= 55f }
                 runOnUiThread {
                     currentSpeedLimitKmh = selected
                     speedLimitBadge?.findViewWithTag<TextView>("speed_limit_value")?.text = selected?.toString() ?: "—"
