@@ -828,7 +828,7 @@ class MainActivity : Activity() {
                         map.uiSettings.isRotateGesturesEnabled = false
                         // Fit the whole settlement while keeping the GPS follow
                         // loop detached from this camera position.
-                        map.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, dp(56), 700))
+                        map.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, dp(56)), 700)
                     }
                     toast("Показан весь город: $cityName. Коснитесь карты, чтобы выбрать точку назначения.")
                 }
