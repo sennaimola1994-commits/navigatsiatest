@@ -912,14 +912,17 @@ class MainActivity : Activity() {
     }
 
     private fun fetchPhotonSuggestions(query: String, layer: String): List<String> {
-        // Encode spaces as %20 (not form-style '+') for strict query-string parsers.
+        // Photon handles most searches quickly. If it does not find an unaccented
+        // Latin spelling (for example "Lodz" instead of "Łódź"), use Nominatim
+        // as a second source. The same fallback is used for street names.
         val encoded = URLEncoder.encode(query.trim(), "UTF-8").replace("+", "%20")
-        // Start with the smallest stable Photon request. Apply country/layer filtering
-        // locally so optional server-side parameters cannot break autocomplete.
-        // Photon supports only default, de, en and fr for lang. Omit it for Polish place names.
         val url = "https://photon.komoot.io/api/?q=$encoded&limit=15"
-        val jsonText = requestGeocoderJson(url, "TruckersPolska/1.0 (Android autocomplete)")
-        val features = JSONObject(jsonText).optJSONArray("features") ?: return emptyList()
+        val features = try {
+            JSONObject(requestGeocoderJson(url, "TruckersPolska/1.0 (Android autocomplete)"))
+                .optJSONArray("features") ?: JSONArray()
+        } catch (_: Exception) {
+            JSONArray()
+        }
         val suggestions = linkedSetOf<String>()
         for (index in 0 until features.length()) {
             val feature = features.optJSONObject(index) ?: continue
@@ -941,12 +944,54 @@ class MainActivity : Activity() {
             if (layer == "city" && type.isNotBlank() &&
                 type !in setOf("city", "town", "village", "municipality", "hamlet", "locality")) continue
             if (layer == "street" && type.isNotBlank() && type !in setOf("street", "house")) {
-                if (properties.optString("street").isBlank() && osmValue !in setOf("residential", "tertiary", "secondary", "primary", "unclassified", "living_street")) continue
+                if (properties.optString("street").isBlank() &&
+                    osmValue !in setOf("residential", "tertiary", "secondary", "primary", "unclassified", "living_street")) continue
             }
             val region = properties.optString("state").ifBlank { properties.optString("county") }
             val label = if (layer == "city" && region.isNotBlank() && region != primary) "$primary, $region" else primary
             suggestions.add(label)
             if (suggestions.size >= 8) break
+        }
+
+        // Nominatim understands many Polish place and street names when the
+        // driver types without Polish characters (Lodz -> Łódź, Wroclaw -> Wrocław).
+        // Keep Photon results first and append unique Nominatim matches.
+        if (suggestions.size < 8) {
+            try {
+                val nominatimQuery = URLEncoder.encode(query.trim(), "UTF-8").replace("+", "%20")
+                val nominatimUrl = "https://nominatim.openstreetmap.org/search?q=$nominatimQuery&format=jsonv2&addressdetails=1&limit=12&countrycodes=pl"
+                val results = JSONArray(requestGeocoderJson(
+                    nominatimUrl, "TruckersPolska/1.0 (Android autocomplete fallback)"
+                ))
+                for (index in 0 until results.length()) {
+                    val item = results.optJSONObject(index) ?: continue
+                    val address = item.optJSONObject("address") ?: JSONObject()
+                    val label = if (layer == "city") {
+                        address.optString("city").ifBlank {
+                            address.optString("town").ifBlank {
+                                address.optString("village").ifBlank {
+                                    address.optString("municipality").ifBlank { item.optString("name") }
+                                }
+                            }
+                        }
+                    } else {
+                        address.optString("road").ifBlank { item.optString("name") }
+                    }
+                    if (label.isBlank() || label == "null") continue
+                    val context = if (layer == "street") {
+                        address.optString("city").ifBlank {
+                            address.optString("town").ifBlank { address.optString("village") }
+                        }
+                    } else {
+                        address.optString("state").ifBlank { address.optString("county") }
+                    }
+                    val display = if (context.isNotBlank() && !label.contains(context, true)) "$label, $context" else label
+                    suggestions.add(display)
+                    if (suggestions.size >= 8) break
+                }
+            } catch (error: Exception) {
+                Log.w("TruckersPolska", "Nominatim autocomplete fallback failed for layer=$layer", error)
+            }
         }
         return suggestions.toList()
     }
