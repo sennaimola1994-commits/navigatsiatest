@@ -95,6 +95,11 @@ class MainActivity : Activity() {
     private var navigationCameraFocusedForStart = false
     private var turnInfoPanel: LinearLayout? = null
     private var speedLimitBadge: LinearLayout? = null
+    private var lastSpeedLimitQueryMs = 0L
+    private var lastSpeedLimitLatitude = 0.0
+    private var lastSpeedLimitLongitude = 0.0
+    private var speedLimitQueryRunning = false
+    private var currentSpeedLimitKmh: Int? = null
     private var dashboardMetricsContainer: LinearLayout? = null
     private var navigationActive = false
     private var navigationArrivalSamples = 0
@@ -240,17 +245,20 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             background = GradientDrawable().apply {
-                setColor(Color.argb(245, 245, 245, 245))
-                cornerRadius = dp(9).toFloat()
-                setStroke(dp(3), Color.rgb(190, 45, 48))
+                shape = GradientDrawable.OVAL
+                setColor(Color.WHITE)
+                setStroke(dp(4), Color.rgb(205, 35, 42))
             }
-            setPadding(dp(8), dp(3), dp(8), dp(3))
-            elevation = dp(12).toFloat()
-            addView(txt("—", 19f, Color.rgb(25, 27, 30), true).apply { tag = "speed_limit_value" })
-            addView(txt("км/ч", 7f, Color.rgb(55, 58, 62), true))
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            elevation = dp(10).toFloat()
+            addView(txt("—", 22f, Color.rgb(18, 20, 24), true).apply {
+                tag = "speed_limit_value"
+                gravity = Gravity.CENTER
+            })
+            addView(txt("км/ч", 8f, Color.rgb(18, 20, 24), true))
         }
-        homeContent.addView(speedLimitBadge, FrameLayout.LayoutParams(dp(56), dp(58),
-            Gravity.TOP or Gravity.END).apply { setMargins(0, dp(9), dp(9), 0) })
+        homeContent.addView(speedLimitBadge, FrameLayout.LayoutParams(dp(66), dp(66),
+            Gravity.TOP or Gravity.END).apply { setMargins(0, dp(12), dp(12), 0) })
 
         // Compact map HUD: only route distance, remaining drive time, ETA and menu.
         val wideLayout = resources.configuration.orientation ==
@@ -340,24 +348,18 @@ class MainActivity : Activity() {
         }
         homeContent.addView(bottomPanel, homeBottomDockParams)
 
-        // Small floating day/night switch stays separate from the three primary dock actions.
         mapThemeButton = TextView(this).apply {
             text = if (nightMapMode) "☾" else "☼"
             textSize = 21f
             gravity = Gravity.CENTER
-            setTextColor(Color.rgb(238, 240, 244))
-            background = rounded(Color.argb(218, 27, 30, 36), 14)
-            elevation = dp(7).toFloat()
+            setTextColor(Color.WHITE)
+            background = rounded(Color.argb(232, 15, 18, 23), 16)
+            elevation = dp(8).toFloat()
             contentDescription = "Переключить дневную и ночную карту"
             isClickable = true
             isFocusable = true
             setOnClickListener { toggleMapTheme() }
         }
-        homeContent.addView(mapThemeButton, FrameLayout.LayoutParams(dp(44), dp(44),
-            Gravity.END or Gravity.CENTER_VERTICAL).apply {
-            rightMargin = dp(10)
-            bottomMargin = dp(36)
-        })
         renderDashboardMetrics()
 
         // GPS coordinates remain available from the compact status chip.
@@ -427,10 +429,21 @@ class MainActivity : Activity() {
                 }
             }
         }
-        homeContent.addView(recenter, FrameLayout.LayoutParams(dp(46), dp(46),
-            Gravity.END or Gravity.CENTER_VERTICAL).apply {
-            setMargins(0, 0, dp(10), dp(150))
-        })
+        recenter.background = rounded(Color.argb(232, 15, 18, 23), 16)
+        recenter.setTextColor(Color.WHITE)
+        val mapControls = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = rounded(Color.argb(105, 10, 12, 16), 20)
+            setPadding(dp(5), dp(5), dp(5), dp(5))
+            elevation = dp(9).toFloat()
+            addView(recenter, LinearLayout.LayoutParams(dp(46), dp(46)))
+            addView(mapThemeButton, LinearLayout.LayoutParams(dp(46), dp(46)).apply { topMargin = dp(7) })
+        }
+        homeContent.addView(mapControls, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.END or Gravity.CENTER_VERTICAL
+        ).apply { rightMargin = dp(10); topMargin = dp(54) })
 
         loadData()
         val prefs = getPreferences(0)
@@ -1468,9 +1481,9 @@ class MainActivity : Activity() {
             clearRouteLines()
             if (activeRoutePoints.size < 2) return@getMapAsync
             routePreviewPolylines.add(map.addPolyline(PolylineOptions().addAll(activeRoutePoints)
-                .color(Color.rgb(245, 247, 250)).width(dp(10).toFloat())))
+                .color(Color.argb(220, 8, 24, 42)).width(dp(7).toFloat())))
             activeRoutePolyline = map.addPolyline(PolylineOptions().addAll(activeRoutePoints)
-                .color(Color.rgb(38, 132, 255)).width(dp(6).toFloat()))
+                .color(Color.rgb(0, 112, 255)).width(dp(4).toFloat()))
             routePreviewPolylines.add(activeRoutePolyline!!)
         }
     }
@@ -2206,6 +2219,7 @@ class MainActivity : Activity() {
             if (!navigationCameraFocusedForStart) focusNavigationCamera()
         }
         lastGpsReceivedElapsedMs = SystemClock.elapsedRealtime()
+        refreshSpeedLimitForLocation(filtered)
         locationArrowView?.visibility = View.VISIBLE
         locationArrowView?.rotation = 0f
 
@@ -2239,6 +2253,56 @@ class MainActivity : Activity() {
         locationInfo?.text = "GPS  •  $accuracyLabel\\n$coordinates"
         locationInfo?.contentDescription =
             "Ваше местоположение: $coordinates. Точность: $accuracyLabel"
+    }
+
+    // Read maxspeed tags from OpenStreetMap near the current GPS position.
+    // Unknown data remains a dash; never infer a limit from road type or vehicle speed.
+    private fun refreshSpeedLimitForLocation(location: Location) {
+        val now = SystemClock.elapsedRealtime()
+        val previous = Location("").apply { latitude = lastSpeedLimitLatitude; longitude = lastSpeedLimitLongitude }
+        if (speedLimitQueryRunning || now - lastSpeedLimitQueryMs < 15_000L) return
+        if (lastSpeedLimitQueryMs > 0L && previous.distanceTo(location) < 60f) return
+        lastSpeedLimitQueryMs = now
+        lastSpeedLimitLatitude = location.latitude
+        lastSpeedLimitLongitude = location.longitude
+        speedLimitQueryRunning = true
+        Thread {
+            var connection: HttpURLConnection? = null
+            try {
+                val query = "[out:json][timeout:12];(way(around:35,${location.latitude},${location.longitude})[highway][maxspeed];);out tags;"
+                val encoded = URLEncoder.encode(query, "UTF-8")
+                connection = (URL("https://overpass-api.de/api/interpreter?data=$encoded").openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 12_000
+                    readTimeout = 18_000
+                    setRequestProperty("User-Agent", "TRUCK-NAVI-PL/1.0 (Android)")
+                }
+                val status = connection.responseCode
+                if (status !in 200..299) throw IllegalStateException("HTTP $status")
+                val json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+                val elements = json.optJSONArray("elements") ?: JSONArray()
+                val limits = mutableListOf<Int>()
+                for (i in 0 until elements.length()) {
+                    val tags = elements.optJSONObject(i)?.optJSONObject("tags") ?: continue
+                    val raw = tags.optString("maxspeed", "").trim().lowercase(Locale.ROOT)
+                    val number = Regex("\\d+(?:[.,]\\d+)?").find(raw)?.value?.replace(",", ".")?.toDoubleOrNull() ?: continue
+                    val kmh = if (raw.contains("mph")) (number * 1.60934).toInt() else number.toInt()
+                    if (kmh in 5..140) limits.add(kmh)
+                }
+                val selected = limits.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
+                runOnUiThread {
+                    currentSpeedLimitKmh = selected
+                    speedLimitBadge?.findViewWithTag<TextView>("speed_limit_value")?.text = selected?.toString() ?: "—"
+                    speedLimitBadge?.contentDescription = selected?.let { "Ограничение скорости $it км/ч по данным OpenStreetMap" }
+                        ?: "Ограничение скорости не указано в OpenStreetMap"
+                }
+            } catch (e: Exception) {
+                Log.w("TRUCK_NAVI_SPEED", "Не удалось получить ограничение скорости", e)
+                runOnUiThread { speedLimitBadge?.contentDescription = "Не удалось определить ограничение скорости" }
+            } finally {
+                connection?.disconnect()
+                speedLimitQueryRunning = false
+            }
+        }.start()
     }
 
     private fun updateLocationArrowPosition(map: org.maplibre.android.maps.MapLibreMap, fix: Location) {
