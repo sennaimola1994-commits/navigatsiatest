@@ -143,7 +143,7 @@ class MainActivity : Activity() {
     private var locationInfo: TextView? = null
     private var locationUpdatesStarted = false
     private var mapStyleReady = false
-    private var nightMapMode = false
+    private var nightMapMode = true
     private var mapThemeButton: TextView? = null
     private var smoothedLocation: Location? = null
     private var lastHeading = 0f
@@ -503,7 +503,7 @@ class MainActivity : Activity() {
                 // marker rotation/offset errors during pinch zoom and map gestures.
                 latestNavigationFix?.let { updateLocationArrowPosition(map, it) }
             }
-            nightMapMode = getPreferences(0).getBoolean("night_map_mode", false)
+            nightMapMode = getPreferences(0).getBoolean("night_map_mode", true)
             applyMapTheme(map, restoreOverlays = false)
             map.cameraPosition = CameraPosition.Builder()
                 .target(LatLng(51.9194, 19.1451))
