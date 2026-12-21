@@ -1017,7 +1017,9 @@ class MainActivity : Activity() {
         }
 
         // Nominatim provides a second independent path, with Polish language
-        // labels and country restriction. It is essential for Łódź/Lodz.
+        // labels and country restriction. Keep its results separate so Photon
+        // suggestions cannot crowd out the exact Łódź match.
+        val nominatimSuggestions = linkedSetOf<String>()
         if (isCity || suggestions.size < 8) {
             for (variant in variants) {
                 try {
@@ -1059,17 +1061,17 @@ class MainActivity : Activity() {
                         } else address.optString("city").ifBlank {
                             address.optString("town").ifBlank { address.optString("village") }
                         }
-                        suggestions.add(if (context.isNotBlank() && !label.contains(context, true))
+                        nominatimSuggestions.add(if (context.isNotBlank() && !label.contains(context, true))
                             "$label, $context" else label)
-                        if (suggestions.size >= 12) break
+                        if (nominatimSuggestions.size >= 12) break
                     }
                 } catch (error: Exception) {
                     Log.e("TruckersPolska", "Nominatim autocomplete failed for '$variant'", error)
                 }
-                if (suggestions.size >= 12) break
+                if (nominatimSuggestions.size >= 12) break
             }
         }
-        return suggestions.toList()
+        return (nominatimSuggestions.toList() + suggestions.toList()).distinct().take(12)
     }
 
     private fun showCoordinates() {
